@@ -1,0 +1,8 @@
+# Phase 1 (dataset audit)
+numpy>=1.24
+opencv-python-headless>=4.8
+pandas>=2.0
+openpyxl>=3.1
+pytest>=7.4
+# Later phases (pinned when they are implemented)
+# torch, torchvision, mediapipe, albumentations
