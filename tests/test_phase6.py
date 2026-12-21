@@ -97,3 +97,27 @@ def test_training_runs_and_resumes(tiny_cache, tmp_path):
     assert s["epochs_run"] == 2 and log["epoch"].tolist() == [0, 1]
     assert np.isfinite(log["train_loss"]).all() and log["lr_cnn"].iloc[0] == cfg.rgb.learning_rate
     assert json.loads((run / "summary.json").read_text())["pose_checkpoint"] == str(root / "p.pt")
+
+
+def test_cnn_warm_up_freezes_weights_and_batchnorm(tiny_cache, tmp_path):
+    from signflow.config import RGBConfig
+    from signflow.models.rgb import RGBEncoder
+
+    root, m = tiny_cache
+    cfg = _cfg()
+    start = RGBEncoder(RGBConfig(weights="none")).state_dict()
+    torch.save({"rgb_encoder": start}, root / "cnn.pt")
+    cfg.rgb.weights = str(root / "cnn.pt")
+    cfg.end_to_end.cnn_frozen_epochs = 1
+    run = tmp_path / "run"
+    run.mkdir()
+    msgs = []
+    train(cfg, m, VOCAB, root / "frames", run, "cpu", max_epochs=1, num_workers=0, log=msgs.append)
+    st = torch.load(run / "state_latest.pt", weights_only=False)["model"]
+    for k, v in start.items():  # weights and BatchNorm running stats untouched
+        torch.testing.assert_close(st["rgb." + k], v)
+    assert any("frozen (warm-up)" in str(x) for x in msgs)
+    assert pd.read_csv(run / "log.csv")["lr_cnn"].iloc[0] == 0.0
+    train(cfg, m, VOCAB, root / "frames", run, "cpu", max_epochs=2, resume=True, num_workers=0, log=msgs.append)
+    st = torch.load(run / "state_latest.pt", weights_only=False)["model"]
+    assert not torch.equal(st["rgb.stem.0.weight"], start["stem.0.weight"])  # fine-tuned after warm-up

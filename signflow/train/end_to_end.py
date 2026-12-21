@@ -70,11 +70,12 @@ def evaluate(model: SignFlow, loader, vocab: Vocabulary, device, use_amp: bool =
 
 
 def build_optimizer(model: SignFlow, cfg: SignFlowConfig):
-    groups = [{"params": [p for p in model.sequence_parameters() if p.requires_grad],
+    # All CNN parameters are in the optimiser even while frozen: Adam skips
+    # parameters without gradients, and a resumed run keeps the same groups.
+    groups = [{"params": list(model.sequence_parameters()),
                "lr": cfg.end_to_end.transformer_learning_rate, "name": "transformer"}]
-    cnn = [p for p in model.cnn_parameters() if p.requires_grad]
-    if cnn:
-        groups.append({"params": cnn, "lr": cfg.rgb.learning_rate, "name": "cnn"})
+    if not cfg.rgb.freeze:
+        groups.append({"params": list(model.cnn_parameters()), "lr": cfg.rgb.learning_rate, "name": "cnn"})
     return torch.optim.Adam(groups)
 
 
@@ -138,6 +139,11 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, frame_cache: Path, r
     for epoch in range(start_epoch, epochs):
         t0 = time.time()
         train_ds.set_epoch(epoch)
+        if not cfg.rgb.freeze:
+            warm = epoch < ec.cnn_frozen_epochs
+            if warm != model.rgb.frozen:
+                model.rgb.set_frozen(warm)
+                log(f"epoch {epoch}: CNN {'frozen (warm-up)' if warm else 'unfrozen: fine-tuning the CNN'}")
         g = torch.Generator().manual_seed(cfg.seed * 1000 + epoch)  # same order after a resume
         train_dl = DataLoader(train_ds, batch_size=ec.batch_size, shuffle=True, collate_fn=collate,
                               generator=g, num_workers=nw, worker_init_fn=worker_init_fn,
@@ -160,7 +166,7 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, frame_cache: Path, r
             scaler.update()
             tot, n = tot + float(loss.detach()), n + 1
         ev = evaluate(model, dev_dl, vocab, device, use_amp)
-        lr_c, lr_t = _lr(opt, "cnn"), _lr(opt, "transformer")
+        lr_c, lr_t = (0.0 if model.rgb.frozen else _lr(opt, "cnn")), _lr(opt, "transformer")
         row = [epoch, lr_c, lr_t, tot / n, ev["loss"], ev["wer"], ev["sub"], ev["del"], ev["ins"],
                ev["detection_rate"], round(time.time() - t0, 1)]
         with open(log_path, "a", newline="") as fh:

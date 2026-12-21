@@ -73,10 +73,15 @@ class RGBEncoder(nn.Module):
         m = _build_backbone(cfg)
         self.stem, self.layer1, self.layer2, self.layer3, self.layer4 = (
             m.stem, m.layer1, m.layer2, m.layer3, m.layer4)
-        self.frozen = cfg.freeze
-        if self.frozen:
-            for p in self.parameters():
-                p.requires_grad_(False)
+        self.set_frozen(cfg.freeze)
+
+    def set_frozen(self, frozen: bool) -> None:
+        """Freeze (no weight updates, BatchNorm statistics fixed) or unfreeze."""
+        self.frozen = frozen
+        for p in self.parameters():
+            p.requires_grad_(not frozen)
+        if frozen:
+            super().train(False)
 
     def train(self, mode: bool = True):
         # A frozen encoder also keeps its BatchNorm statistics fixed.

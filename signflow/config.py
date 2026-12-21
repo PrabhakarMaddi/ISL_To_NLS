@@ -412,6 +412,13 @@ class EndToEndConfig:
     # Also copy the pose model's output layer (same vocabulary). The paper
     # does not say. OURS: True.
     load_pretrained_head: bool = True
+    # Keep the CNN frozen (weights and BatchNorm statistics) for this many
+    # epochs, training only the Transformer side, then fine-tune everything.
+    # Not in the paper (0 = paper). OURS: the first Colab run with 0 stayed
+    # at the all-blank output for 18 epochs: with Adam, LR 1e-4 moves every
+    # pretrained CNN weight by up to 1e-4 per step while the new input layer
+    # is still random. Frozen Kinetics features did train (Phase 5 probe).
+    cnn_frozen_epochs: int = 0
     grad_clip_norm: Optional[float] = None  # not in the paper
     use_amp: bool = True  # mixed precision on GPU (project requirement)
     output_root: str = "outputs/phase6"
