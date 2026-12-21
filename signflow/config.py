@@ -71,6 +71,9 @@ class SignerMatchConfig:
     max_folder_frames: int = 12  # frames per folder used for matching
     # A match whose mean distance (0..1 scale) is above this is flagged.
     max_match_cost: float = 0.08
+    # Signer identity from appearance: k nearest frame folders vote.
+    identity_k: int = 3
+    identity_min_votes: int = 2
     num_workers: int = 4
 
 

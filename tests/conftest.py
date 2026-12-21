@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 SIGNER_COLORS = {1: (40, 40, 200), 2: (40, 200, 40), 3: (200, 40, 40)}
 
 
-def _write_video(path: Path, color, seed: int, n_frames: int = 30, size=(64, 48)):
+def _write_video(path: Path, color, seed: int, n_frames: int = 30, size=(64, 48), signer: int = 1):
     """A moving bright square on a signer-coloured background."""
     rng = np.random.default_rng(seed)
     w, h = size
@@ -24,6 +24,8 @@ def _write_video(path: Path, color, seed: int, n_frames: int = 30, size=(64, 48)
     dx, dy = rng.integers(-2, 3), rng.integers(-2, 3)
     for t in range(n_frames):
         img = np.full((h, w, 3), color, np.uint8)
+        # signer-specific "clothing": a coloured block whose place depends on the signer
+        img[h // 2:, (signer - 1) * 18:(signer - 1) * 18 + 22] = (color[2], color[0], 90)
         x = int(np.clip(x0 + dx * t, 0, w - 16)); y = int(np.clip(y0 + dy * t, 0, h - 16))
         img[y:y + 16, x:x + 16] = 255
         img[: 4 + (seed % 20), :] = 0  # recording-specific band
@@ -52,7 +54,7 @@ def fake_corpus(tmp_path: Path) -> Path:
         # write videos in an order unrelated to signer number
         for signer in (3, 1, 2):
             seed += 1
-            frames = _write_video(vdir / f"clip_{seed}.mp4", SIGNER_COLORS[signer], seed)
+            frames = _write_video(vdir / f"clip_{seed}.mp4", SIGNER_COLORS[signer], seed, signer=signer)
             fdir = root / "Frames_Sentence_Level" / folder / str(signer)
             fdir.mkdir(parents=True)
             for k, idx in enumerate(range(0, len(frames), 4), start=1):

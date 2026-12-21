@@ -13,10 +13,11 @@ How it works, in plain words:
      are from the closest video frames. Small distance = same recording.
   3. Inside each sentence we choose the one-to-one pairing of folders and
      videos with the smallest total distance.
-  4. Each signer also gets an appearance "prototype" (average colour
-     thumbnail over all their folders). It is used to (a) double-check that
-     folder number really means the same person everywhere and (b) give a
-     best-guess signer to videos that have no frame folder.
+  4. Appearance check: every folder's average colour thumbnail (with
+     brightness removed) is compared with all other folders. If its nearest
+     folders mostly carry a different number, the folder is flagged and its
+     video relabelled. Videos with no frame folder get the signer their
+     nearest folders vote for, or none if the vote is unclear.
 """
 
 from __future__ import annotations
@@ -143,22 +144,44 @@ class FolderSignature:
 
 
 def folder_signature(root: Path, sentence_key: str, folder: str, frames: Sequence[str],
-                     cfg: SignerMatchConfig) -> FolderSignature:
+                     cfg: SignerMatchConfig, cache_dir: Optional[Path] = None) -> FolderSignature:
+    """Thumbnails of up to cfg.max_folder_frames frames spread over the folder.
+
+    Cached on disk (like the video signatures) because reading thousands of
+    full-HD JPEGs is the slow part of the audit.
+    """
     if not frames:
         raise ValueError(f"Empty frame folder {sentence_key}/{folder}")
-    # spread the sampled frames over the whole sequence
+    key = f"folder::{frames[0]}::{len(frames)}"
+    if cache_dir is not None:
+        cp = _cache_path(cache_dir, key)
+        if cp.exists():
+            d = np.load(cp, allow_pickle=False)
+            return FolderSignature(sentence_key, folder, d["gray"], d["color_mean"], int(d["width"]),
+                                   int(d["height"]))
     k = min(cfg.max_folder_frames, len(frames))
     idx = np.linspace(0, len(frames) - 1, k).round().astype(int)
     gray, colors = [], []
     w = h = 0
-    for i in idx:
-        img = cv2.imread(str(root / frames[i]), cv2.IMREAD_COLOR)
+    for n, i in enumerate(idx):
+        # the first image is read at full size to record the resolution; the
+        # rest are decoded at 1/4 size, which is much faster and gives the
+        # same tiny thumbnail
+        flag = cv2.IMREAD_COLOR if n == 0 else cv2.IMREAD_REDUCED_COLOR_4
+        img = cv2.imread(str(root / frames[i]), flag)
         if img is None:
             raise IOError(f"Unreadable image {frames[i]}")
-        h, w = img.shape[:2]
+        if n == 0:
+            h, w = img.shape[:2]
         gray.append(_gray_thumb(img, cfg.thumb_size))
         colors.append(_color_thumb(img).astype(np.float32))
-    return FolderSignature(sentence_key, folder, np.stack(gray), np.mean(colors, axis=0), w, h)
+    sig = FolderSignature(sentence_key, folder, np.stack(gray), np.mean(colors, axis=0), w, h)
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp = _cache_path(cache_dir, key).with_suffix(".tmp.npz")
+        np.savez_compressed(tmp, gray=sig.gray, color_mean=sig.color_mean, width=w, height=h)
+        tmp.replace(_cache_path(cache_dir, key))
+    return sig
 
 
 # --------------------------------------------------------------------------
@@ -215,28 +238,33 @@ class VideoSignerMatch:
     relpath: str
     sentence_key: str
     signer: Optional[int]
-    method: str  # "frames" | "prototype" | "none"
+    method: str  # "frames" | "frames+relabel" | "appearance" | "none"
     cost: float
     folder_identity_ok: Optional[bool] = None
     note: str = ""
 
 
-def signer_prototypes(folders: Sequence[FolderSignature]) -> Dict[int, np.ndarray]:
-    by: Dict[int, List[np.ndarray]] = {}
-    for f in folders:
-        if f.folder.isdigit():
-            by.setdefault(int(f.folder), []).append(f.color_mean)
-    return {s: np.median(np.stack(v), axis=0) for s, v in by.items()}
+def identity_features(color_mean: np.ndarray) -> np.ndarray:
+    """Colour thumbnail with brightness and contrast removed per channel.
+
+    Some recordings of the same signer are much darker than others, so raw
+    colours would group clips by lighting instead of by person.
+    """
+    c = color_mean.astype(np.float32)
+    c = (c - c.mean(axis=(0, 1))) / (c.std(axis=(0, 1)) + 1e-6)
+    return c.ravel()
 
 
-def nearest_prototype(color_mean: np.ndarray, protos: Dict[int, np.ndarray],
-                      exclude_shape: Optional[Tuple[int, int]] = None) -> Tuple[int, float]:
-    best, best_d = -1, float("inf")
-    for s, p in protos.items():
-        d = float(np.abs(color_mean - p).mean() / 255.0)
-        if d < best_d:
-            best, best_d = s, d
-    return best, best_d
+def knn_signer(feat: np.ndarray, bank: np.ndarray, labels: np.ndarray, k: int,
+               exclude: Optional[int] = None) -> Tuple[Optional[int], int]:
+    """Majority vote of the k most similar folders. Returns (signer, votes)."""
+    d = np.abs(bank - feat[None]).mean(axis=1)
+    if exclude is not None:
+        d[exclude] = np.inf
+    nn = np.argsort(d)[:k]
+    votes = np.bincount(labels[nn])
+    best = int(votes.argmax())
+    return best, int(votes[best])
 
 
 def match_videos_to_signers(videos_by_sentence: Dict[str, List[str]],
@@ -244,43 +272,55 @@ def match_videos_to_signers(videos_by_sentence: Dict[str, List[str]],
                             sigs: Dict[str, VideoSignature],
                             cfg: SignerMatchConfig) -> Tuple[List[VideoSignerMatch], List[dict]]:
     """Return one match per video plus a per-folder identity check table."""
-    all_folders = [f for fs in folders_by_sentence.values() for f in fs]
-    protos = signer_prototypes(all_folders)
+    all_folders = [f for fs in folders_by_sentence.values() for f in fs if f.folder.isdigit()]
+    bank = np.stack([identity_features(f.color_mean) for f in all_folders]) if all_folders else np.zeros((0, 1))
+    labels = np.array([int(f.folder) for f in all_folders], dtype=int)
 
+    # 1) does each folder look like the other folders with the same number?
     folder_checks: List[dict] = []
-    folder_ok: Dict[Tuple[str, str], bool] = {}
-    for f in all_folders:
-        guess, d = nearest_prototype(f.color_mean, protos)
-        ok = f.folder.isdigit() and guess == int(f.folder)
-        folder_ok[(f.sentence_key, f.folder)] = ok
+    folder_vote: Dict[Tuple[str, str], Tuple[Optional[int], int]] = {}
+    for i, f in enumerate(all_folders):
+        guess, votes = knn_signer(bank[i], bank, labels, cfg.identity_k, exclude=i)
+        folder_vote[(f.sentence_key, f.folder)] = (guess, votes)
         folder_checks.append({"sentence_key": f.sentence_key, "folder": f.folder,
-                              "nearest_signer_prototype": guess, "prototype_distance": round(d, 4),
-                              "consistent": ok, "width": f.width, "height": f.height})
+                              "knn_signer": guess, "knn_votes": votes, "k": cfg.identity_k,
+                              "consistent": guess == int(f.folder), "width": f.width, "height": f.height})
 
     results: List[VideoSignerMatch] = []
     for skey, vids in videos_by_sentence.items():
         folders = folders_by_sentence.get(skey, [])
         matched: Dict[str, VideoSignerMatch] = {}
+        # 2) pair folders with videos of the same sentence
         if folders and vids:
             cost = np.array([[match_cost(f.gray, sigs[v].gray) for v in vids] for f in folders])
             for fi, vi in min_cost_assignment(cost):
                 f, v = folders[fi], vids[vi]
                 c = float(cost[fi, vi])
-                note = "high match cost" if c > cfg.max_match_cost else ""
-                matched[v] = VideoSignerMatch(
-                    relpath=v, sentence_key=skey,
-                    signer=int(f.folder) if f.folder.isdigit() else None,
-                    method="frames", cost=round(c, 4),
-                    folder_identity_ok=folder_ok[(skey, f.folder)], note=note)
+                if c > cfg.max_match_cost:
+                    continue  # not a convincing pair: fall back to appearance below
+                signer = int(f.folder) if f.folder.isdigit() else None
+                method, note, ok = "frames", "", True
+                guess, votes = folder_vote.get((skey, f.folder), (signer, 0))
+                if signer is not None and guess != signer and votes >= cfg.identity_min_votes:
+                    ok = False
+                    method = "frames+relabel"
+                    note = f"folder {f.folder} looks like signer {guess} ({votes}/{cfg.identity_k} votes)"
+                    signer = guess
+                matched[v] = VideoSignerMatch(v, skey, signer, method, round(c, 4), ok, note)
+        # 3) videos without a frame folder: nearest folders by appearance
         for v in vids:
             if v in matched:
                 results.append(matched[v])
                 continue
             sig = sigs[v]
-            if sig.ok and protos:
-                guess, d = nearest_prototype(sig.color_mean, protos)
-                results.append(VideoSignerMatch(v, skey, guess, "prototype", round(d, 4),
-                                                note="no frame folder matched; signer guessed by appearance"))
+            if sig.ok and len(bank):
+                guess, votes = knn_signer(identity_features(sig.color_mean), bank, labels, cfg.identity_k)
+                if votes >= cfg.identity_min_votes:
+                    results.append(VideoSignerMatch(v, skey, guess, "appearance", float("nan"), None,
+                                                    f"no frame folder; {votes}/{cfg.identity_k} nearest folders"))
+                    continue
+                results.append(VideoSignerMatch(v, skey, None, "none", float("nan"), None,
+                                                "no frame folder and appearance vote inconclusive"))
             else:
-                results.append(VideoSignerMatch(v, skey, None, "none", float("inf"), note="undecodable"))
+                results.append(VideoSignerMatch(v, skey, None, "none", float("nan"), None, "undecodable"))
     return results, folder_checks

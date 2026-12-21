@@ -126,7 +126,7 @@ def count_ignored_files(root: Path, cfg: DatasetConfig) -> int:
     return sum(1 for p in root.rglob("*") if p.is_file() and _is_ignored(p, cfg))
 
 
-def probe_video(path: Path, relpath: Optional[str] = None) -> VideoProbe:
+def probe_video(path: Path, relpath: Optional[str] = None, decode_first: bool = True) -> VideoProbe:
     """Read container metadata with OpenCV (no full decode).
 
     OpenCV applies the file's rotation flag by default, so width/height are
@@ -140,6 +140,11 @@ def probe_video(path: Path, relpath: Optional[str] = None) -> VideoProbe:
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         orient = int(cap.get(cv2.CAP_PROP_ORIENTATION_META) or 0)
+        if not decode_first:  # header only; size as stored (before rotation)
+            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+            return VideoProbe(relpath=rel, ok=True, width=w, height=h, fps=fps, frame_count_header=n,
+                              duration_s=(n / fps) if fps > 0 else 0.0, orientation_deg=orient)
         ok, frame = cap.read()
         if not ok or frame is None:
             return VideoProbe(relpath=rel, ok=False, error="cannot decode first frame", fps=fps,

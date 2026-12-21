@@ -61,10 +61,30 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
-def run_signatures_only(root, videos, cfg, cache_dir, max_seconds):
+def load_probes(root, videos, cache_dir, max_seconds=None, start=None):
+    """Container metadata per video, cached in cache_dir/probes.json."""
+    path = cache_dir / "probes.json"
+    cached = json.loads(path.read_text()) if path.exists() else {}
+    out = {}
+    for v in videos:
+        key = f"{v.relpath}|{v.file_size}"
+        if key not in cached:
+            if max_seconds and time.time() - start > max_seconds:
+                break
+            cached[key] = inv.probe_video(root / v.relpath, v.relpath, decode_first=False).as_dict()
+        out[v.relpath] = inv.VideoProbe(**cached[key])
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cached))
+    tmp.replace(path)
+    return out
+
+
+def run_signatures_only(root, videos, seqs, cfg, cache_dir, max_seconds):
+    """Fill the cache (videos first, then frame folders); resumable."""
     start = time.time()
     todo = [v.relpath for v in videos if not sm._cache_path(cache_dir, v.relpath).exists()]
-    print(f"{len(videos) - len(todo)} cached, {len(todo)} to decode")
+    print(f"videos: {len(videos) - len(todo)} cached, {len(todo)} to decode")
     batch = max(cfg.signer_match.num_workers, 1) * 2
     done = 0
     for i in range(0, len(todo), batch):
@@ -73,8 +93,18 @@ def run_signatures_only(root, videos, cfg, cache_dir, max_seconds):
         sm.compute_video_signatures(root, todo[i:i + batch], cfg.signer_match, cache_dir)
         done += len(todo[i:i + batch])
     remaining = len(todo) - done
-    print(f"decoded {done} this run; {remaining} remaining")
-    return remaining
+    print(f"videos decoded this run: {done}; remaining: {remaining}")
+    f_todo = [s for s in seqs if s.frames]
+    f_done = 0
+    for s in f_todo:
+        if max_seconds and time.time() - start > max_seconds:
+            break
+        sm.folder_signature(root, s.sentence_key, s.folder, s.frames, cfg.signer_match, cache_dir)
+        f_done += 1
+    print(f"frame folders processed this run: {f_done} of {len(f_todo)}")
+    probes = load_probes(root, videos, cache_dir, max_seconds, start)
+    print(f"video headers cached: {len(probes)} of {len(videos)}")
+    return remaining + (len(f_todo) - f_done) + (len(videos) - len(probes))
 
 
 def main(argv=None) -> int:
@@ -95,15 +125,15 @@ def main(argv=None) -> int:
 
     # ---------------------------------------------------------- inventory
     videos = inv.scan_videos(root, cfg.dataset)
+    seqs = inv.scan_frame_sequences(root, cfg.dataset)
     if args.signatures_only:
-        remaining = run_signatures_only(root, videos, cfg, cache_dir, args.max_seconds)
+        remaining = run_signatures_only(root, videos, seqs, cfg, cache_dir, args.max_seconds)
         return 0 if remaining == 0 else 3
 
     out = new_run_dir(args.output_root or cfg.output_root, "audit")
     cfg.save(out / "config.json")
     print(f"Writing results to {out}")
 
-    seqs = inv.scan_frame_sequences(root, cfg.dataset)
     words = inv.scan_word_images(root, cfg.dataset)
     n_ignored = inv.count_ignored_files(root, cfg.dataset)
 
@@ -121,7 +151,7 @@ def main(argv=None) -> int:
 
     # ---------------------------------------------------------- video decode
     sigs = sm.compute_video_signatures(root, [v.relpath for v in videos], cfg.signer_match, cache_dir)
-    probes = {v.relpath: inv.probe_video(root / v.relpath, v.relpath) for v in videos}
+    probes = load_probes(root, videos, cache_dir)
 
     # ---------------------------------------------------------- signer match
     videos_by_sentence = defaultdict(list)
@@ -131,7 +161,7 @@ def main(argv=None) -> int:
     for s in seqs:
         if s.frames:
             folders_by_sentence[s.sentence_key].append(
-                sm.folder_signature(root, s.sentence_key, s.folder, s.frames, cfg.signer_match))
+                sm.folder_signature(root, s.sentence_key, s.folder, s.frames, cfg.signer_match, cache_dir))
     matches, folder_checks = sm.match_videos_to_signers(videos_by_sentence, folders_by_sentence, sigs,
                                                         cfg.signer_match)
     pd.DataFrame(folder_checks).to_csv(out / "folder_identity_check.csv", index=False)
@@ -159,10 +189,6 @@ def main(argv=None) -> int:
             flags.append("no_signer")
         elif m.method != "frames":
             flags.append("signer_" + m.method)
-        if m.note == "high match cost":
-            flags.append("high_match_cost")
-        if m.folder_identity_ok is False:
-            flags.append("folder_identity_mismatch")
         if need is not None and steps_min_fps < need:
             flags.append("too_short_for_ctc")
         if int(dur * cfg.sampling.train_fps_range[1]) > cfg.sampling.max_sequence_length:
@@ -172,7 +198,7 @@ def main(argv=None) -> int:
         rows.append({
             "video": v.relpath, "sentence_dir": v.sentence_dir, "sentence": v.sentence_key,
             "gloss": " ".join(toks) if toks else "", "gloss_ids": " ".join(map(str, vocab.encode(toks))) if toks else "",
-            "num_glosses": len(toks) if toks else 0, "signer": m.signer, "signer_method": m.method,
+            "num_glosses": len(toks) if toks else 0, "signer": m.signer, "signer_method": m.method, "signer_note": m.note,
             "match_cost": m.cost, "width": s.width or p.width, "height": s.height or p.height,
             "orientation_deg": p.orientation_deg, "fps": fps, "frames_header": p.frame_count_header,
             "frames_decoded": s.decoded_frames, "duration_s": round(dur, 3),
@@ -275,7 +301,8 @@ def write_report(out, summary, manifest, changes, cfg):
         lines.append(f"| {r['video']} | {r['signer']} | {r['flags']} |")
     lines += ["", "## Folder identity mismatches", ""]
     mism = summary["folder_identity_mismatches"]
-    lines += [f"- {m['sentence_key']} / folder {m['folder']}: looks like signer {m['nearest_signer_prototype']}"
+    lines += [f"- {m['sentence_key']} / folder {m['folder']}: looks like signer {m['knn_signer']} "
+              f"({m['knn_votes']}/{m['k']} nearest folders)"
               for m in mism] or ["None"]
     lines += ["", "## Mismatched names", "",
               f"- Sentences in the gloss CSV with no video folder: {summary['sentences_without_videos']}",
