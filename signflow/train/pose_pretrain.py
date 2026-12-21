@@ -53,12 +53,13 @@ def evaluate(model, loader, vocab: Vocabulary, device) -> Dict:
             "examples": [{"video": v, "ref": " ".join(r), "hyp": " ".join(h)} for v, r, h in zip(ids, refs, hyps)]}
 
 
-def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, frame_cache: Path, run_dir: Path,
+def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, frame_cache: Optional[Path], run_dir: Path,
           device: str = "cpu", max_epochs: Optional[int] = None, max_minutes: Optional[float] = None,
-          log=print) -> Dict:
+          log=print, eval_indices: Optional[dict] = None) -> Dict:
     pc = cfg.pose_pretrain
     train_ds = PoseSequenceDataset(manifest, "train", vocab, pose_dir, cfg, "train", seed=cfg.seed)
-    dev_ds = PoseSequenceDataset(manifest, "dev", vocab, pose_dir, cfg, "eval", frame_cache=frame_cache)
+    dev_ds = PoseSequenceDataset(manifest, "dev", vocab, pose_dir, cfg, "eval", frame_cache=frame_cache,
+                                 eval_indices=eval_indices)
     collate = PoseCollator(cfg.loader.pad_mode, cfg.sampling.max_sequence_length)
     g = torch.Generator().manual_seed(cfg.seed)
     train_dl = DataLoader(train_ds, batch_size=pc.batch_size, shuffle=True, collate_fn=collate, generator=g)

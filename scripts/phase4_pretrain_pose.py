@@ -2,7 +2,7 @@
 
     python scripts/phase4_pretrain_pose.py \
         --manifest .../phase1/audit_xxx/manifest.csv --vocab .../phase1/audit_xxx/vocab.json \
-        --pose-cache .../phase3/pose_xxx --frame-cache .../phase2/cache_xxx \
+        --pose-cache .../phase3/pose_xxx --eval-indices .../phase2/inference_indices.json \
         --output-root .../phase4 [--split-csv .../splits/loso_fold_3.csv] [--device cuda]
 
 Writes a NEW run folder: config.json, log.csv (one row per epoch),
@@ -33,7 +33,9 @@ def main(argv=None) -> int:
     p.add_argument("--manifest", required=True)
     p.add_argument("--vocab", required=True)
     p.add_argument("--pose-cache", required=True)
-    p.add_argument("--frame-cache", required=True)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--frame-cache", help="Phase 2 cache (used to pick the 6 fps dev frames)")
+    g.add_argument("--eval-indices", help="Output of scripts/make_inference_indices.py instead of the cache")
     p.add_argument("--output-root", default=None)
     p.add_argument("--split-csv", default=None)
     p.add_argument("--config-json", default=None)
@@ -52,8 +54,9 @@ def main(argv=None) -> int:
     cfg.save(run / "config.json")
     (run / "inputs.json").write_text(json.dumps(vars(a), indent=1))
     print(f"Run folder: {run}  device: {a.device}")
-    summary = train(cfg, manifest, vocab, Path(a.pose_cache), Path(a.frame_cache), run, a.device,
-                    a.max_epochs, a.max_minutes)
+    eval_idx = json.loads(Path(a.eval_indices).read_text())["indices"] if a.eval_indices else None
+    summary = train(cfg, manifest, vocab, Path(a.pose_cache), Path(a.frame_cache) if a.frame_cache else None, run,
+                    a.device, a.max_epochs, a.max_minutes, eval_indices=eval_idx)
     print(json.dumps(summary, indent=1))
     return 0
 

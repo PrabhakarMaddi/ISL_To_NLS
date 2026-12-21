@@ -26,10 +26,17 @@ from .frame_cache import read_frames
 from .glosses import Vocabulary, ctc_min_input_length
 
 
+def inference_indices_for(frame_cache: Path, video: str, cfg: SignFlowConfig) -> np.ndarray:
+    """The 6 fps "most similar frame" indices, chosen on the cached RGB frames."""
+    s = cfg.sampling
+    frames, fps = read_frames(frame_cache, video)
+    return sample_inference_indices(frames, fps, s.inference_fps, s.similarity_thumb_size, s.min_input_fps)
+
+
 class PoseSequenceDataset(Dataset):
     def __init__(self, manifest: pd.DataFrame, split: str, vocab: Vocabulary, pose_dir: Path,
                  cfg: SignFlowConfig, mode: str = "train", frame_cache: Optional[Path] = None,
-                 seed: int = 0, mirror: Optional[bool] = None):
+                 seed: int = 0, mirror: Optional[bool] = None, eval_indices: Optional[dict] = None):
         if mode not in ("train", "eval"):
             raise ValueError("mode must be 'train' or 'eval'")
         rows = manifest[(manifest["split"] == split) & manifest["usable"].astype(bool)]
@@ -50,13 +57,16 @@ class PoseSequenceDataset(Dataset):
             fps = float(row["fps"])
             self.fps.append(fps)
             if mode == "eval":
-                if frame_cache is None:
-                    raise ValueError("eval mode needs the Phase 2 frame cache to pick the 6 fps frames")
-                frames, cfps = read_frames(frame_cache, row["video"])
-                if len(frames) != lm.num_frames:
-                    raise ValueError(f"{row['video']}: {len(frames)} RGB frames vs {lm.num_frames} pose frames")
-                self.eval_idx.append(sample_inference_indices(frames, cfps, s.inference_fps,
-                                                              s.similarity_thumb_size, s.min_input_fps))
+                if eval_indices is not None:
+                    idx = np.asarray(eval_indices[row["video"]], dtype=np.int64)
+                elif frame_cache is not None:
+                    idx = inference_indices_for(frame_cache, row["video"], cfg)
+                else:
+                    raise ValueError("eval mode needs the Phase 2 frame cache or precomputed eval_indices "
+                                     "to pick the 6 fps frames")
+                if idx.max() >= lm.num_frames:
+                    raise ValueError(f"{row['video']}: frame index {idx.max()} beyond {lm.num_frames} pose frames")
+                self.eval_idx.append(idx)
         self.feature_dim = self.features[0].shape[1]
 
     def __len__(self) -> int:

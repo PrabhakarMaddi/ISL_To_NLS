@@ -102,3 +102,15 @@ def test_training_loop_runs_and_learns(pose_setup, tmp_path):
     ck = torch.load(next((run / "checkpoints").iterdir()), weights_only=False)
     assert ck["feature_dim"] == 455 and ck["vocab"] == vocab.itos
     assert json.loads((run / "dev_predictions_best.json").read_text())
+
+
+def test_precomputed_eval_indices_match_frame_cache(pose_setup):
+    from signflow.data.pose_dataset import inference_indices_for
+
+    root, m, vocab = pose_setup
+    cfg = SignFlowConfig()
+    idx = {v: inference_indices_for(root / "frames", v, cfg).tolist() for v in m["video"]}
+    a = PoseSequenceDataset(m, "dev", vocab, root / "pose", cfg, "eval", frame_cache=root / "frames")
+    b = PoseSequenceDataset(m, "dev", vocab, root / "pose", cfg, "eval", eval_indices=idx)
+    for i in range(len(a)):
+        torch.testing.assert_close(a[i]["x"], b[i]["x"])
