@@ -21,6 +21,15 @@ text-to-speech or app.
 | 6 | SignFlow end-to-end training | not started |
 | 7 | Decoding, evaluation, `predict(video)` | not started |
 
+## Where the data lives
+
+The corpus goes in `data/ISL_CSLRT_Corpus/` inside this project folder
+(`data/` is git-ignored, so the 8 GB dataset is never committed). Pass that
+path as `--dataset-root`, e.g. `--dataset-root data/ISL_CSLRT_Corpus`. The
+Phase 1 manifest stores video paths relative to the corpus folder, so moving
+the corpus does not invalidate earlier outputs. On Colab, use the corpus's
+Google Drive path instead.
+
 ## Layout
 
 ```

@@ -28,7 +28,9 @@ class DatasetConfig:
 
     # Root folder that contains Videos_Sentence_Level, Frames_Sentence_Level, ...
     # The raw dataset is only ever READ. Nothing is written inside it.
-    root: str = "ISL_CSLRT_Corpus"
+    # Default location inside the project folder (the owner keeps the corpus
+    # in data/, which .gitignore excludes). Override with --dataset-root.
+    root: str = "data/ISL_CSLRT_Corpus"
     videos_dir: str = "Videos_Sentence_Level"
     sentence_frames_dir: str = "Frames_Sentence_Level"
     word_frames_dir: str = "Frames_Word_Level"
