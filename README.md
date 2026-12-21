@@ -14,9 +14,9 @@ text-to-speech or app.
 | Phase | What | State |
 | --- | --- | --- |
 | 1 | Dataset audit, gloss vocabulary, signer recovery, signer-independent splits | implemented, tests pass |
-| 2 | Alignment correction, 112×112 frame cache, frame sampling, augmentation, Dataset / collate | implemented, tests pass; full-dataset cache not yet run |
-| 3 | MediaPipe Holistic landmarks, gap filling, 455-value pose/hand features per frame | implemented, tests pass; full-dataset run not yet done |
-| 4 | Transformer pose pretraining (CTC) | code implemented, tests pass; training not yet run |
+| 2 | Alignment correction, 112×112 frame cache, frame sampling, augmentation, Dataset / collate | done; full dataset cached (685 videos) |
+| 3 | MediaPipe Holistic landmarks, gap filling, 455-value pose/hand features per frame | done; full dataset extracted (685 videos) |
+| 4 | Transformer pose pretraining (CTC) | done; best dev WER 0.69 to 0.80 on the unseen dev signer over 3 seeds (see report) |
 | 5 | CNN initialisation | not started |
 | 6 | SignFlow end-to-end training | not started |
 | 7 | Decoding, evaluation, `predict(video)` | not started |
@@ -131,16 +131,21 @@ python scripts/phase4_pretrain_pose.py \
 ```
 
 CTC on the continuous sentences (Sec V.B). Adam 1e-3, batch 4, up to 140
-epochs; dev WER (greedy) after each epoch; learning rate x0.7 after 8
-epochs without improvement; stops below 1e-6. Each run gets a new folder
-with `log.csv`, `summary.json` and a new `checkpoints/best_epochNNN.pt`
-whenever dev WER improves.
+epochs; dev loss and dev WER (greedy) after each epoch; learning rate x0.7
+after 8 epochs without dev-loss improvement; stops below 1e-6. Each run
+gets a new folder with `log.csv`, `summary.json` and a new
+`checkpoints/best_epochNNN.pt` whenever dev WER improves.
+
+**Model size differs from the paper (approved).** The default Transformer
+is 2 layers, d_model 128, 4 heads. The paper's 8 layers, d_model 512 either
+never left the blank-only output (lr 1e-3) or memorised the five training
+signers (best unseen-signer WER 0.85 to 0.89). The comparison runs are in
+the Phase 4 section of the report. To run the paper size, override
+`{"transformer": {"d_model": 512, "num_layers": 8, "num_heads": 8,
+"dim_feedforward": 2048}}`.
 
 ### Decisions still open
 
-* The gloss clean-up rules in `signflow/config.py` (`GlossConfig`) are a
-  draft. `gloss_changes_DRAFT.csv` lists every label they change. Set
-  `rules_approved = True` only after review.
 * The default split (train signers 1, 3, 4, 5, 6; dev 7; test 2) is a
   proposal. Leave-one-signer-out folds are written too.
 * Padding: the paper pads every clip to 250 frames (`LoaderConfig.pad_mode

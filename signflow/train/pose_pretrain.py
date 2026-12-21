@@ -77,7 +77,7 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, fram
               "dev_detection_rate", "seconds"]
     with open(log_path, "w", newline="") as fh:
         csv.writer(fh).writerow(fields)
-    best, best_epoch, start = float("inf"), -1, time.time()
+    best, best_epoch, start = (float("inf"), float("inf")), -1, time.time()
     step = 0
     epochs = max_epochs or pc.max_epochs
     stop_reason = "max_epochs"
@@ -114,8 +114,12 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, fram
         log(f"epoch {epoch}: lr {lr:.2e} train {tot / n:.3f} dev loss {ev['loss']:.3f} "
             f"WER {ev['wer']:.3f} DR {ev['detection_rate']:.3f} ({row[-1]} s)")
         metric = ev["wer"] if pc.monitor == "dev_wer" else ev["loss"]
-        if metric < best:
-            best, best_epoch = metric, epoch
+        # The checkpoint is chosen separately from the LR schedule: CTC dev
+        # loss can rise (over-confidence) while dev WER is still falling.
+        # Ties on the main metric go to the lower other metric.
+        key = (ev["wer"], ev["loss"]) if pc.checkpoint_metric == "dev_wer" else (ev["loss"], ev["wer"])
+        if key < best:
+            best, best_epoch = key, epoch
             ckpt = run_dir / "checkpoints" / f"best_epoch{epoch:03d}.pt"
             ckpt.parent.mkdir(exist_ok=True)
             torch.save({"model": model.state_dict(), "epoch": epoch, "dev": {k: v for k, v in ev.items()
@@ -131,7 +135,8 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, fram
         if max_minutes and (time.time() - start) / 60 > max_minutes:
             stop_reason = "time_limit"
             break
-    summary = {"best_dev_" + pc.monitor.replace("dev_", ""): best, "best_epoch": best_epoch,
+    summary = {"checkpoint_metric": pc.checkpoint_metric, "best_dev_" + pc.checkpoint_metric.replace("dev_", ""): best[0],
+               "best_epoch": best_epoch,
                "epochs_run": epoch + 1, "stop_reason": stop_reason, "minutes": round((time.time() - start) / 60, 1),
                "train_videos": len(train_ds), "dev_videos": len(dev_ds), "feature_dim": train_ds.feature_dim,
                "parameters": sum(p.numel() for p in model.parameters())}

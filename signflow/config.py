@@ -303,13 +303,19 @@ class PoseConfig:
 class TransformerConfig:
     """Sequence model (Sec V.C p.5, Sec VI.B.2 p.8, Table 3 p.9, Fig 4 p.6)."""
 
-    d_model: int = 512  # Sec VI.B.2, Fig 4
-    num_layers: int = 8  # Sec VI.B.2, Table 3
-    num_heads: int = 8  # Sec VI.B.2, Table 3
+    # DEVIATION (approved by the project owner on 21 Dec 2026: "We can change
+    # the architecture"). The paper uses d_model 512, 8 layers, 8 heads
+    # (Sec VI.B.2, Fig 4, Table 3). On ISL-CSLRT (5 training signers) that
+    # size either never left the blank-only output (lr 1e-3) or memorised the
+    # training signers (best unseen-signer WER 0.85-0.89). A 2-layer d=128
+    # model reached 0.69 (Phase 4 report). Paper values: 512 / 8 / 8 / 2048.
+    d_model: int = 128
+    num_layers: int = 2
+    num_heads: int = 4
     dropout: float = 0.1  # Sec VI.B.2, Table 3
-    # Feed-forward width is not given. OURS: 2048, the standard value from
-    # the original Transformer paper the authors cite ([24], d_ff = 4 x 512).
-    dim_feedforward: int = 2048
+    # Feed-forward width is not given in the paper. OURS: 4 x d_model, the
+    # ratio used by the Transformer paper the authors cite ([24]).
+    dim_feedforward: int = 512
     # "each encoder operation is followed by residual addition and
     # normalization" (Sec V p.4): post-norm, PyTorch's norm_first=False.
     norm_first: bool = False
@@ -339,9 +345,14 @@ class PosePretrainConfig:
     lr_factor: float = 0.7
     lr_patience: int = 8
     min_lr: float = 1e-6
-    # The "optimized metric" is not named. OURS: dev WER with greedy
-    # decoding (Sec VI.B.2 uses greedy decoding during validation).
-    monitor: str = "dev_wer"
+    # Metric for the LR schedule. The "optimized metric" is not named.
+    # OURS: dev CTC loss. Dev WER stays at 1.0 for the first epochs (blank
+    # output), so monitoring it cut the LR before learning began.
+    monitor: str = "dev_loss"
+    # Metric that picks the saved best checkpoint. OURS: dev WER with greedy
+    # decoding (Sec VI.B.2 decodes greedily during validation). Best WER
+    # comes much later than best loss, so the two are kept separate.
+    checkpoint_metric: str = "dev_wer"
     # Mirror the pose (left <-> right, x -> 1 - x) for half the training
     # clips, matching the RGB horizontal flip (Sec VII.B.4). OURS for pose.
     p_mirror: float = 0.5

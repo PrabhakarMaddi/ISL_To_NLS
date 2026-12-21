@@ -45,9 +45,13 @@ def test_transformer_shapes_and_padding_invariance():
     longer = torch.cat([x, torch.zeros(2, 30, 455)], 1)
     mask2 = torch.cat([mask, torch.ones(2, 30, dtype=torch.bool)], 1)
     torch.testing.assert_close(m(longer, mask2)[:, :12], out[:, :12], atol=1e-4, rtol=1e-4)
-    full = SignTransformer(455, 169, TransformerConfig())
+    # The paper's size (Table 3) can still be built from the config.
+    paper = TransformerConfig(d_model=512, num_layers=8, num_heads=8, dim_feedforward=2048)
+    full = SignTransformer(455, 169, paper)
     assert len(full.encoder.layers) == 8 and full.encoder.layers[0].self_attn.num_heads == 8
     assert not full.encoder.layers[0].norm_first
+    small = SignTransformer(455, 169, TransformerConfig())  # project default (Phase 4 decision)
+    assert len(small.encoder.layers) == 2 and small.encoder.layers[0].self_attn.embed_dim == 128
     none = SignTransformer(455, 10, TransformerConfig(d_model=32, num_layers=1, num_heads=4,
                                                       positional_encoding="none"))
     assert none.pos is None
@@ -102,6 +106,10 @@ def test_training_loop_runs_and_learns(pose_setup, tmp_path):
     ck = torch.load(next((run / "checkpoints").iterdir()), weights_only=False)
     assert ck["feature_dim"] == 455 and ck["vocab"] == vocab.itos
     assert json.loads((run / "dev_predictions_best.json").read_text())
+    # The best checkpoint is picked by dev WER, ties broken by dev loss.
+    best = min(range(3), key=lambda e: (log["dev_wer"].iloc[e], log["dev_loss"].iloc[e]))
+    assert s["checkpoint_metric"] == "dev_wer" and s["best_epoch"] == best
+    assert (run / "checkpoints" / f"best_epoch{best:03d}.pt").exists()
 
 
 def test_precomputed_eval_indices_match_frame_cache(pose_setup):
