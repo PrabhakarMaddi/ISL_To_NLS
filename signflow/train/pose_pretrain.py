@@ -60,6 +60,8 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, fram
     train_ds = PoseSequenceDataset(manifest, "train", vocab, pose_dir, cfg, "train", seed=cfg.seed)
     dev_ds = PoseSequenceDataset(manifest, "dev", vocab, pose_dir, cfg, "eval", frame_cache=frame_cache,
                                  eval_indices=eval_indices)
+    if pc.standardize_features:
+        train_ds.norm = dev_ds.norm = train_ds.feature_stats()
     collate = PoseCollator(cfg.loader.pad_mode, cfg.sampling.max_sequence_length)
     g = torch.Generator().manual_seed(cfg.seed)
     train_dl = DataLoader(train_ds, batch_size=pc.batch_size, shuffle=True, collate_fn=collate, generator=g)
@@ -76,6 +78,7 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, fram
     with open(log_path, "w", newline="") as fh:
         csv.writer(fh).writerow(fields)
     best, best_epoch, start = float("inf"), -1, time.time()
+    step = 0
     epochs = max_epochs or pc.max_epochs
     stop_reason = "max_epochs"
     for epoch in range(epochs):
@@ -85,6 +88,10 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, fram
         tot, n = 0.0, 0
         for batch in train_dl:
             b = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in batch.items()}
+            step += 1
+            if pc.warmup_steps and step <= pc.warmup_steps:
+                for gp in opt.param_groups:
+                    gp["lr"] = pc.learning_rate * step / pc.warmup_steps
             opt.zero_grad(set_to_none=True)
             with torch.autocast("cuda", enabled=use_amp):
                 logits = model(b["x"], b["padding_mask"])
@@ -113,9 +120,11 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, pose_dir: Path, fram
             ckpt.parent.mkdir(exist_ok=True)
             torch.save({"model": model.state_dict(), "epoch": epoch, "dev": {k: v for k, v in ev.items()
                         if k != "examples"}, "feature_dim": train_ds.feature_dim, "vocab": vocab.itos,
+                        "feature_norm": None if train_ds.norm is None else [a.tolist() for a in train_ds.norm],
                         "config": cfg.to_dict()}, ckpt)
             (run_dir / "dev_predictions_best.json").write_text(json.dumps(ev["examples"], indent=1))
-        sched.step(metric)
+        if not (pc.warmup_steps and step < pc.warmup_steps):
+            sched.step(metric)
         if opt.param_groups[0]["lr"] < pc.min_lr:
             stop_reason = "lr_below_min"
             break

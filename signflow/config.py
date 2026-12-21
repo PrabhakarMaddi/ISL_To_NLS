@@ -347,6 +347,13 @@ class PosePretrainConfig:
     p_mirror: float = 0.5
     # Not in the paper. None = off.
     grad_clip_norm: Optional[float] = None
+    # Linear learning-rate warm-up over this many optimiser steps. Not in the
+    # paper (0 = off, the paper setting). The Transformer paper it cites [24]
+    # uses warm-up; see the Phase 4 report for why it may be needed.
+    warmup_steps: int = 0
+    # Standardise every pose feature with the training-set mean / std. Not in
+    # the paper (False = raw values, the paper setting).
+    standardize_features: bool = False
     use_amp: bool = True  # mixed precision on GPU (project requirement)
     output_root: str = "outputs/phase4"
 

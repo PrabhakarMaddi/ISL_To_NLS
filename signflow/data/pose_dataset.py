@@ -68,6 +68,13 @@ class PoseSequenceDataset(Dataset):
                     raise ValueError(f"{row['video']}: frame index {idx.max()} beyond {lm.num_frames} pose frames")
                 self.eval_idx.append(idx)
         self.feature_dim = self.features[0].shape[1]
+        self.norm = None  # (mean, std) applied in __getitem__ when set
+
+    def feature_stats(self):
+        """Mean and std of every feature over all training frames."""
+        allf = np.concatenate(self.features)
+        std = allf.std(0)
+        return allf.mean(0).astype(np.float32), np.where(std < 1e-6, 1.0, std).astype(np.float32)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -85,6 +92,8 @@ class PoseSequenceDataset(Dataset):
         else:
             idx, rate, use_mirror = self.eval_idx[i], float(s.inference_fps), False
         feats = (self.mirrored[i] if use_mirror else self.features[i])[idx]
+        if self.norm is not None:
+            feats = (feats - self.norm[0]) / self.norm[1]
         target = self.targets[i]
         if len(idx) > s.max_sequence_length:
             raise ValueError(f"{self.rows.loc[i, 'video']}: {len(idx)} steps > {s.max_sequence_length}")
