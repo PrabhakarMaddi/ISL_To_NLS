@@ -88,7 +88,8 @@ class GlossConfig:
     `rules_approved` stays False and every output is marked as draft.
     """
 
-    rules_approved: bool = False
+    # Approved by the project owner on 21 Dec 2026 (all 12 changes).
+    rules_approved: bool = True
     # Whole-token replacements. A value with spaces becomes several tokens.
     token_replacements: Dict[str, str] = field(
         default_factory=lambda: {
