@@ -1,11 +1,12 @@
 """The sequence part of SignFlow: input projection, optional positional
-encoding, 8-layer Transformer encoder, per-frame gloss scores for CTC
-(Sec V.C, Sec VI.B.2, Fig 4, Fig 6).
+encoding, Transformer encoder, per-frame gloss scores for CTC
+(Sec V.C, Sec VI.B.2, Fig 4, Fig 6). The paper uses 8 layers of width 512;
+the project default is 2 layers of width 128 (see ``TransformerConfig``).
 
 Plain-language summary
 ----------------------
 Each sampled frame arrives as a feature vector (455 pose values here, 512
-CNN values in Phase 6). A linear layer turns it into a 512-wide vector, the
+CNN values in Phase 6). A linear layer turns it into a d_model-wide vector, the
 Transformer lets every frame look at every other frame of the clip, and a
 final linear layer gives, for every frame, a score for each gloss plus the
 CTC "blank". CTC then learns which frames belong to which gloss without

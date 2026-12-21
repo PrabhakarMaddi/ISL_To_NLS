@@ -370,6 +370,28 @@ class PosePretrainConfig:
 
 
 @dataclass
+class RGBConfig:
+    """Phase 5: the frame encoder (Sec V.A p.4, Sec V.C p.5, Fig 2, Fig 6).
+
+    The paper starts from MC3_18 "already pre-trained on an action
+    recognition dataset" (Sec V.A) and then pretrains it on isolated signs.
+    ISL-CSLRT has no isolated signs. Project owner's choice (21 Dec 2026,
+    Phase 5 card, recommended option): Kinetics-400 weights only; Phase 6
+    fine-tunes the network on our sentences.
+    """
+
+    backbone: str = "mc3_18"  # Sec V.A; R3D_18 is named once (Sec V.C) but not used
+    # "kinetics400": torchvision's MC3_18_Weights.KINETICS400_V1 (downloaded
+    # on first use). "none": random weights (tests only). Any other value is
+    # read as a path to a saved encoder state_dict (e.g. a later
+    # isolated-sign pretraining run).
+    weights: str = "kinetics400"
+    # False = fine-tune the CNN in Phase 6 with its own LR (Table 3: 1e-4).
+    freeze: bool = False
+    learning_rate: float = 1e-4  # Table 3 (CNN)
+
+
+@dataclass
 class Phase2Config:
     """Where the aligned 112 x 112 frame cache goes."""
 
@@ -395,6 +417,7 @@ class SignFlowConfig:
     loader: LoaderConfig = field(default_factory=LoaderConfig)
     phase2: Phase2Config = field(default_factory=Phase2Config)
     pose: PoseConfig = field(default_factory=PoseConfig)
+    rgb: RGBConfig = field(default_factory=RGBConfig)
     transformer: TransformerConfig = field(default_factory=TransformerConfig)
     pose_pretrain: PosePretrainConfig = field(default_factory=PosePretrainConfig)
     seed: int = 42
