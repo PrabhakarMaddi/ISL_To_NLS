@@ -1,4 +1,4 @@
-"""Phase 4: pretrain the 8-layer Transformer on pose features with CTC.
+"""Phase 4: pretrain the Transformer on pose features with CTC.
 
     python scripts/phase4_pretrain_pose.py \
         --manifest .../phase1/audit_xxx/manifest.csv --vocab .../phase1/audit_xxx/vocab.json \

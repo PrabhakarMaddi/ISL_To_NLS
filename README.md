@@ -17,8 +17,8 @@ text-to-speech or app.
 | 2 | Alignment correction, 112×112 frame cache, frame sampling, augmentation, Dataset / collate | done; full dataset cached (685 videos) |
 | 3 | MediaPipe Holistic landmarks, gap filling, 455-value pose/hand features per frame | done; full dataset extracted (685 videos) |
 | 4 | Transformer pose pretraining (CTC) | done; best dev WER 0.69 to 0.80 on the unseen dev signer over 3 seeds (see report) |
-| 5 | CNN initialisation | not started |
-| 6 | SignFlow end-to-end training | not started |
+| 5 | CNN initialisation | done: MC3_18 with Kinetics-400 weights (owner's choice pending on the isolated-sign option) |
+| 6 | SignFlow end-to-end training | code, tests and Colab notebook ready; training on the T4 not yet run |
 | 7 | Decoding, evaluation, `predict(video)` | not started |
 
 ## Where the data lives
@@ -54,11 +54,16 @@ signflow/pose/features.py   per-frame feature vector (Sec V.B, Fig 3, Fig 4)
 scripts/phase3_extract_pose.py  landmarks + features for every cached video
 signflow/pose/store.py      pose cache file layout
 signflow/data/pose_dataset.py  pose sequences with the same frame sampling as RGB
-signflow/models/transformer.py 8-layer Transformer encoder + CTC head (Sec V.C, Table 3)
+signflow/models/transformer.py Transformer encoder + CTC head (Sec V.C; 2 layers by default)
+signflow/models/rgb.py      MC3_18 frame encoder, one 512-value vector per frame (Sec V.A, V.C)
+signflow/models/signflow.py the full model: CNN -> Transformer -> CTC (Fig 6)
 signflow/eval/metrics.py    WER and detection rate (Sec VI.A)
 signflow/eval/decode.py     greedy CTC decoding
 signflow/train/pose_pretrain.py  Phase 4 training loop (Adam, x0.7 plateau schedule)
 scripts/phase4_pretrain_pose.py  runs Phase 4
+signflow/train/end_to_end.py  Phase 6 training loop (two LRs, resume)
+scripts/phase6_train_signflow.py  runs Phase 6
+notebooks/                  Colab notebooks for Phase 4 and Phase 6
 tests/                      unit tests on a tiny synthetic corpus
 ```
 
@@ -143,6 +148,28 @@ signers (best unseen-signer WER 0.85 to 0.89). The comparison runs are in
 the Phase 4 section of the report. To run the paper size, override
 `{"transformer": {"d_model": 512, "num_layers": 8, "num_heads": 8,
 "dim_feedforward": 2048}}`.
+
+## Phase 6: train SignFlow end to end
+
+```
+python scripts/phase6_train_signflow.py \
+    --manifest .../phase1/audit_xxx/manifest.csv --vocab .../phase1/audit_xxx/vocab.json \
+    --frame-cache .../phase2/cache_xxx \
+    --pose-checkpoint .../phase4/<run>/checkpoints/best_epochNNN.pt \
+    --output-root .../phase6 --device cuda
+
+# after a disconnect, continue the same run:
+python scripts/phase6_train_signflow.py --resume .../phase6/<run> --device cuda
+```
+
+The model is video frames -> MC3_18 (Kinetics-400 weights) -> Transformer
+-> CTC. Pose is not an input: as in the paper (Sec V.B), the pose-pretrained
+Transformer encoder is copied in and fine-tuned on the CNN features. CNN LR
+1e-4 and Transformer LR 1e-3 (Table 3), batch 4, up to 140 epochs, x0.7
+after 8 epochs without dev-loss improvement, stop below 1e-6. Best
+checkpoints (by dev WER) are new files; `state_latest.pt` holds the
+optimiser state for `--resume`. On a CPU one epoch takes about half an
+hour, so use `notebooks/phase6_signflow_colab.ipynb` on a T4.
 
 ### Decisions still open
 

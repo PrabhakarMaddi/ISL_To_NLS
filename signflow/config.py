@@ -392,6 +392,32 @@ class RGBConfig:
 
 
 @dataclass
+class EndToEndConfig:
+    """Phase 6: SignFlow training, CNN + Transformer + CTC on RGB
+    (Sec V.C p.5, Sec VI.B.2 p.8-9, Table 3 p.9)."""
+
+    transformer_learning_rate: float = 1e-3  # Table 3 (CNN LR: RGBConfig.learning_rate)
+    batch_size: int = 4  # Table 3
+    max_epochs: int = 140  # Table 3
+    lr_factor: float = 0.7  # Sec VI.B.2
+    lr_patience: int = 8
+    min_lr: float = 1e-6  # stop when the Transformer LR falls below this
+    # As in Phase 4: the LR schedule follows dev loss, the saved best
+    # checkpoint follows dev WER (OURS; the paper does not name the metric).
+    monitor: str = "dev_loss"
+    checkpoint_metric: str = "dev_wer"
+    # Phase 4 checkpoint whose Transformer encoder initialises this model
+    # (Sec V.B). None = no pose pretraining (Table 4's "no pretraining" rows).
+    pose_checkpoint: Optional[str] = None
+    # Also copy the pose model's output layer (same vocabulary). The paper
+    # does not say. OURS: True.
+    load_pretrained_head: bool = True
+    grad_clip_norm: Optional[float] = None  # not in the paper
+    use_amp: bool = True  # mixed precision on GPU (project requirement)
+    output_root: str = "outputs/phase6"
+
+
+@dataclass
 class Phase2Config:
     """Where the aligned 112 x 112 frame cache goes."""
 
@@ -420,6 +446,7 @@ class SignFlowConfig:
     rgb: RGBConfig = field(default_factory=RGBConfig)
     transformer: TransformerConfig = field(default_factory=TransformerConfig)
     pose_pretrain: PosePretrainConfig = field(default_factory=PosePretrainConfig)
+    end_to_end: EndToEndConfig = field(default_factory=EndToEndConfig)
     seed: int = 42
     # Every run writes to a NEW sub-folder of this directory.
     output_root: str = "outputs/phase1"
