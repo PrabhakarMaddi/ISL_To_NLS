@@ -14,7 +14,7 @@ text-to-speech or app.
 | Phase | What | State |
 | --- | --- | --- |
 | 1 | Dataset audit, gloss vocabulary, signer recovery, signer-independent splits | implemented, tests pass |
-| 2 | Video preprocessing and frame sampling | not started |
+| 2 | Alignment correction, 112×112 frame cache, frame sampling, augmentation, Dataset / collate | implemented, tests pass; full-dataset cache not yet run |
 | 3 | MediaPipe pose and hand features | not started |
 | 4 | Transformer pose pretraining (CTC) | not started |
 | 5 | CNN initialisation | not started |
@@ -30,7 +30,14 @@ signflow/data/inventory.py  file listing and video metadata (read-only)
 signflow/data/glosses.py    gloss clean-up, vocabulary (blank = 0), CTC length check
 signflow/data/signer_match.py  match each MP4 to its signer folder
 signflow/data/splits.py     signer-independent splits and leakage checks
+signflow/data/frame_cache.py   aligned 112x112 frames on disk (one .npz per video)
+signflow/data/dataset.py    PyTorch Dataset + collate (padding, masks, CTC checks)
+signflow/preprocess/video_io.py    decode videos (upright)
+signflow/preprocess/alignment.py   ear-based alignment correction (Sec IV, Fig 1)
+signflow/preprocess/sampling.py    5-8 fps training / 6 fps inference sampling
+signflow/preprocess/augment.py     training augmentations (Sec VI.B.1.c, Fig 7)
 scripts/phase1_audit.py     runs Phase 1 end to end
+scripts/phase2_cache_frames.py  aligns every usable video and caches 112x112 frames
 tests/                      unit tests on a tiny synthetic corpus
 ```
 
@@ -53,6 +60,29 @@ On Colab, point `--output-root` and `--cache-dir` at a Google Drive folder
 so results persist. Every run writes a new timestamped folder; nothing is
 overwritten, and nothing is ever written inside the dataset folder.
 
+## Phase 2: build the aligned frame cache
+
+```
+pip install -r requirements.txt
+# Linux without a display may also need: apt-get install libegl1 libgles2
+python scripts/phase2_cache_frames.py \
+    --dataset-root /content/drive/MyDrive/ISL_CSLRT_Corpus \
+    --manifest /content/drive/MyDrive/signflow/phase1/audit_xxx/manifest.csv \
+    --output-root /content/drive/MyDrive/signflow/phase2
+# interrupted? continue the same folder:
+python scripts/phase2_cache_frames.py ... --resume /content/drive/MyDrive/signflow/phase2/cache_xxx
+```
+
+The MediaPipe pose model is downloaded to `models/mediapipe/` on first use.
+About 1.5 s per 1080p video on a CPU; the full cache (685 videos, about
+64,500 frames) is roughly 1.3 GB. `previews/signer<k>.jpg` shows, per
+signer, the raw frame with the ears marked, the aligned 6 fps frames, and
+augmented training frames.
+
+Training reads the cache through `signflow.data.dataset.SignVideoDataset`
+(new random 5-8 fps sample and augmentations every epoch; fixed 6 fps
+"most similar frame" sample for dev / test) and `Collator`.
+
 ### Decisions still open
 
 * The gloss clean-up rules in `signflow/config.py` (`GlossConfig`) are a
@@ -60,3 +90,8 @@ overwritten, and nothing is ever written inside the dataset folder.
   `rules_approved = True` only after review.
 * The default split (train signers 1, 3, 4, 5, 6; dev 7; test 2) is a
   proposal. Leave-one-signer-out folds are written too.
+* Padding: the paper pads every clip to 250 frames (`LoaderConfig.pad_mode
+  = "fixed"`, the default). Our clips have at most about 62 frames after
+  sampling, so a fixed-250 batch is over 75 % dummy frames. `"longest"`
+  gives the same masked result with far less GPU memory; whether we need it
+  is measured on the T4 in Phase 6 before changing anything.

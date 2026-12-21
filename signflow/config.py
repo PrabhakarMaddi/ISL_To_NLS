@@ -120,22 +120,166 @@ class SplitConfig:
 
 
 @dataclass
-class SamplingConfig:
-    """Frame-rate values from the paper, used here only for CTC feasibility
-    checks. The samplers themselves are built in Phase 2."""
+class AlignmentConfig:
+    """Alignment correction (Sec IV and Fig 1, p.3-4).
 
-    train_fps_range: tuple = (5, 8)  # Sec VI.B.1.a, p.8
-    inference_fps: int = 6  # Sec V.C p.6, Fig 5 p.7
+    The paper: find the ear midpoint and the ear distance with MediaPipe pose,
+    shift the signer to the preferred centre, apply a "scale value", and crop
+    to a 4:3 frame of 720 x 960 (Fig 1 shows a 720 x 1280 landscape input
+    becoming 720 x 960, i.e. height 720, width 960). Frames then go to
+    112 x 112 (Sec IV p.4, Sec VI.B.1.a p.8).
+    """
+
+    canvas_height: int = 720  # Sec IV p.4, Fig 1
+    canvas_width: int = 960  # Sec IV p.4, Fig 1 (4:3)
+    output_size: int = 112  # Sec IV p.4, Sec VI.B.1.a p.8
+    # Where the ear midpoint is placed on the 720 x 960 canvas, as a fraction
+    # of width / height. x = 0.5 is "the exact center" (Sec IV). The paper
+    # gives no number for y; 0.33 is read off Fig 1 (the ear line sits about
+    # a third of the way down in both the input and the output). OURS.
+    target_x_frac: float = 0.5
+    target_y_frac: float = 0.33
+    # "scale value" (Fig 1 caption). The paper does not say what the target
+    # is. OURS: scale every video so the ear distance is this fraction of the
+    # canvas height. 0.135 is the median ear distance / frame height we
+    # measured on the 1920 x 1080 ISL-CSLRT videos, so landscape signers keep
+    # roughly their size and the small portrait clips (signers 1-2) are
+    # scaled up to the same body size. Set scale_mode = "height" to only
+    # resize the frame height to 720 instead.
+    scale_mode: str = "ear_distance"  # "ear_distance" | "height"
+    target_ear_distance_frac: float = 0.135
+    # Ear positions are measured on this many evenly spaced frames and the
+    # median is used for the whole video, so the camera framing does not
+    # jitter frame to frame. The paper does not say per frame or per video.
+    # OURS.
+    probe_frames: int = 15
+    min_detections: int = 3  # fewer -> fall back to a plain centre crop
+    min_ear_visibility: float = 0.5
+    # Pixels outside the original frame (e.g. beside a portrait clip). OURS.
+    pad_value: int = 0
+    # MediaPipe Tasks pose model. mediapipe>=0.10.30 no longer ships the
+    # legacy mp.solutions API, so the Tasks API is used. Landmarks 7 and 8 are
+    # the left and right ear. "full" is OURS (the paper does not name a model
+    # size).
+    pose_model_path: str = "models/mediapipe/pose_landmarker_full.task"
+    pose_model_url: str = (
+        "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
+        "pose_landmarker_full/float16/latest/pose_landmarker_full.task"
+    )
+
+
+@dataclass
+class SamplingConfig:
+    """Frame sampling (Sec VI.B.1.a-b p.8, Sec V.C p.6, Fig 5 p.7)."""
+
+    # Training: each epoch a target frame rate is drawn from this range, the
+    # video is cut into equal segments (actual fps / target fps frames each)
+    # and one random frame is taken per segment. Sec VI.B.1.a-b.
+    train_fps_range: tuple = (5, 8)
+    # The paper says "typically within the range of [5, 8]" without saying
+    # whether rates are whole numbers. OURS: draw a real number uniformly.
+    train_fps_integer: bool = False
+    # Inference: 6 fps and the "most similar frame" of each segment
+    # (Sec V.C, Fig 5). The similarity metric is not given. OURS: the frame
+    # whose small grayscale thumbnail has the highest cosine similarity to
+    # the segment's mean thumbnail.
+    inference_fps: int = 6
+    similarity_thumb_size: int = 32
+    # Videos below 6 fps are rejected at inference (Fig 5 caption).
+    min_input_fps: float = 6.0
     max_sequence_length: int = 250  # Sec VI.B.1.d, p.8
 
 
 @dataclass
-class Phase1Config:
+class AugmentConfig:
+    """Training-only pixel augmentations (Sec VI.B.1.c p.8, Fig 7 p.9,
+    Sec VII.B.4 for the horizontal flip).
+
+    Only the rotation range (-4..4 degrees) is given in the paper. Every
+    other strength and every probability is OURS: Albumentations defaults,
+    except where a default is clearly wrong for a 112 x 112 frame (noted).
+    Fig 7 shows dropout holes in different places on consecutive frames, so
+    the pixel augmentations are drawn independently for every frame. The
+    flip is drawn once per video, because flipping only some frames of one
+    sentence would make no sense.
+    """
+
+    enabled: bool = True
+    p_brightness_contrast: float = 0.5
+    p_hue_saturation: float = 0.5
+    # Albumentations defaults (hue 20, sat 30, value 20) turned frames
+    # bright pink in our preview; Fig 7 row 4 shows mostly mild changes.
+    # OURS: about half the defaults.
+    hue_shift_limit: int = 10
+    sat_shift_limit: int = 20
+    val_shift_limit: int = 10
+    p_rotate: float = 0.5
+    rotate_limit_deg: float = 4.0  # Sec VI.B.1.c
+    p_coarse_dropout: float = 0.5
+    # Fig 7 row 1 shows several small square holes, roughly 5-8 % of the
+    # frame wide. OURS estimate from the figure.
+    coarse_dropout_holes: tuple = (4, 10)
+    coarse_dropout_size: tuple = (0.05, 0.08)
+    p_sun_flare: float = 0.1
+    # The Albumentations default radius (400 px) covers a 112 px frame many
+    # times over. OURS: 20 px and fewer flare circles, kept in the top half
+    # ("in the background", Sec VI.B.1.c).
+    sun_flare_radius: int = 20
+    sun_flare_circles: tuple = (2, 4)
+    p_pixel_dropout: float = 0.5
+    pixel_dropout_prob: float = 0.01
+    # Fig 7 row 5 shows hazy frames; the text does not name the transform.
+    # OURS: Albumentations RandomFog.
+    p_fog: float = 0.2
+    # Fig 7 row 5 is a light haze; the default (0.3, 1.0) whites out the
+    # frame. OURS.
+    fog_coef_range: tuple = (0.1, 0.3)
+    p_horizontal_flip: float = 0.5  # Sec VII.B.4 (probability OURS)
+
+
+@dataclass
+class LoaderConfig:
+    """Batches for the network (Sec VI.B.1.d p.8, Table 3 p.9)."""
+
+    batch_size: int = 4  # Table 3
+    # "fixed": pad every video to max_sequence_length (250) with dummy
+    # frames, as the paper says. "longest": pad only to the longest video in
+    # the batch (OURS; same result for masked models, much less GPU memory).
+    pad_mode: str = "fixed"
+    pad_value: float = 0.0
+    # Pixel normalisation for mc3_18 (torchvision Kinetics-400 weights).
+    # The paper does not mention normalisation. OURS: the values the
+    # pretrained weights were trained with.
+    mean: tuple = (0.43216, 0.394666, 0.37645)
+    std: tuple = (0.22803, 0.22145, 0.216989)
+    num_workers: int = 2
+
+
+@dataclass
+class Phase2Config:
+    """Where the aligned 112 x 112 frame cache goes."""
+
+    output_root: str = "outputs/phase2"
+    # Store every decoded frame (25 fps) so the training sampler can still
+    # pick a random frame inside each segment. OURS: compressed uint8 .npz
+    # per video.
+    compress: bool = True
+    preview_videos_per_signer: int = 1
+
+
+@dataclass
+class SignFlowConfig:
+    """All settings. (Named Phase1Config in Phase 1; that name still works.)"""
+
     dataset: DatasetConfig = field(default_factory=DatasetConfig)
     signer_match: SignerMatchConfig = field(default_factory=SignerMatchConfig)
     gloss: GlossConfig = field(default_factory=GlossConfig)
     split: SplitConfig = field(default_factory=SplitConfig)
     sampling: SamplingConfig = field(default_factory=SamplingConfig)
+    alignment: AlignmentConfig = field(default_factory=AlignmentConfig)
+    augment: AugmentConfig = field(default_factory=AugmentConfig)
+    loader: LoaderConfig = field(default_factory=LoaderConfig)
+    phase2: Phase2Config = field(default_factory=Phase2Config)
     seed: int = 42
     # Every run writes to a NEW sub-folder of this directory.
     output_root: str = "outputs/phase1"
@@ -147,10 +291,13 @@ class Phase1Config:
         Path(path).write_text(json.dumps(self.to_dict(), indent=2, default=list))
 
 
-def load_config(overrides: Optional[dict] = None) -> Phase1Config:
+Phase1Config = SignFlowConfig  # backwards compatible name
+
+
+def load_config(overrides: Optional[dict] = None) -> SignFlowConfig:
     """Return the default config, optionally updated from a nested dict
     (e.g. parsed from a JSON file)."""
-    cfg = Phase1Config()
+    cfg = SignFlowConfig()
     if not overrides:
         return cfg
     for section, values in overrides.items():

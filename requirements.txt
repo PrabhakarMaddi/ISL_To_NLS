@@ -4,5 +4,10 @@ opencv-python-headless>=4.8
 pandas>=2.0
 openpyxl>=3.1
 pytest>=7.4
-# Later phases (pinned when they are implemented)
-# torch, torchvision, mediapipe, albumentations
+# Phase 2 (preprocessing). Versions used for the tests in this repo:
+# torch 2.9.1, torchvision 0.24.1, mediapipe 0.10.x / 1.5.0 (Tasks API),
+# albumentations 2.0.8. On Colab keep the preinstalled torch/torchvision.
+torch>=2.1
+torchvision>=0.16
+mediapipe>=0.10.14
+albumentations>=2.0,<2.1
