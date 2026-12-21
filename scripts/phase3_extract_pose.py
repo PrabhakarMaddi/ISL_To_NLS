@@ -47,14 +47,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from signflow.config import load_config  # noqa: E402
 from signflow.data import frame_cache as fc  # noqa: E402
 from signflow.pose import extract as px  # noqa: E402
+from signflow.pose import store  # noqa: E402
 from signflow.pose.features import Landmarks, compute_features, feature_names  # noqa: E402
 from signflow.pose.skeleton import HAND_CONNECTIONS, pose_edges  # noqa: E402
 from signflow.preprocess.video_io import read_video  # noqa: E402
 from signflow.utils.common import new_run_dir, set_seed  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MARKER = "signflow_pose_cache.json"
-LANDMARK_DIR = "landmarks"
+MARKER = store.MARKER
+LANDMARK_DIR = store.LANDMARK_DIR
+landmark_file = store.landmark_file
+save_landmarks = store.save_landmarks
+load_landmarks = store.load_landmarks
 
 
 def parse_args(argv=None):
@@ -70,30 +74,6 @@ def parse_args(argv=None):
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--only", nargs="*", default=None)
     return p.parse_args(argv)
-
-
-def landmark_file(out: Path, video: str) -> Path:
-    return out / LANDMARK_DIR / f"{fc.cache_key(video)}.npz"
-
-
-def save_landmarks(out: Path, video: str, lm: Landmarks, feats: np.ndarray) -> Path:
-    path = landmark_file(out, video)
-    if path.exists():
-        raise FileExistsError(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.stem + ".tmp.npz")
-    np.savez_compressed(tmp, pose=lm.pose, left=lm.left, right=lm.right, features=feats,
-                        video=np.array(video))
-    tmp.replace(path)
-    return path
-
-
-def load_landmarks(out: Path, video: str):
-    """Returns (Landmarks, features T x F)."""
-    with np.load(landmark_file(out, video), allow_pickle=False) as z:
-        if str(z["video"]) != video:
-            raise ValueError(f"{landmark_file(out, video)} belongs to {z['video']}")
-        return Landmarks(z["pose"], z["left"], z["right"]), z["features"]
 
 
 def canvas_frames(frames_bgr, meta: dict, cfg):

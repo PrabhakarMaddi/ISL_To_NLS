@@ -300,6 +300,58 @@ class PoseConfig:
 
 
 @dataclass
+class TransformerConfig:
+    """Sequence model (Sec V.C p.5, Sec VI.B.2 p.8, Table 3 p.9, Fig 4 p.6)."""
+
+    d_model: int = 512  # Sec VI.B.2, Fig 4
+    num_layers: int = 8  # Sec VI.B.2, Table 3
+    num_heads: int = 8  # Sec VI.B.2, Table 3
+    dropout: float = 0.1  # Sec VI.B.2, Table 3
+    # Feed-forward width is not given. OURS: 2048, the standard value from
+    # the original Transformer paper the authors cite ([24], d_ff = 4 x 512).
+    dim_feedforward: int = 2048
+    # "each encoder operation is followed by residual addition and
+    # normalization" (Sec V p.4): post-norm, PyTorch's norm_first=False.
+    norm_first: bool = False
+    # Fig 4 (pose pretraining) shows a positional encoding; the paper trains
+    # the final model with and without one (Sec V.C, Table 4). "sinusoidal"
+    # or "none". The paper does not say which absolute encoding; OURS:
+    # the sinusoidal one from [24].
+    positional_encoding: str = "sinusoidal"
+    xavier_init: bool = True  # Sec VI.B.2
+
+
+@dataclass
+class PosePretrainConfig:
+    """Phase 4: Transformer pretraining on pose features with CTC.
+
+    Sec V.B says the Transformer is pretrained on the continuous dataset's
+    pose estimates "with CTC loss"; Fig 4 and Sec VI.B.2 instead show
+    isolated-word classification. ISL-CSLRT has no isolated-sign videos, so
+    only the CTC reading is possible with our data.
+    """
+
+    learning_rate: float = 1e-3  # Table 3 (Transformer)
+    optimizer: str = "adam"  # Table 3
+    batch_size: int = 4  # Table 3
+    max_epochs: int = 140  # Table 3
+    # Sec VI.B.2: x0.7 after 8 evaluations without improvement; stop below 1e-6.
+    lr_factor: float = 0.7
+    lr_patience: int = 8
+    min_lr: float = 1e-6
+    # The "optimized metric" is not named. OURS: dev WER with greedy
+    # decoding (Sec VI.B.2 uses greedy decoding during validation).
+    monitor: str = "dev_wer"
+    # Mirror the pose (left <-> right, x -> 1 - x) for half the training
+    # clips, matching the RGB horizontal flip (Sec VII.B.4). OURS for pose.
+    p_mirror: float = 0.5
+    # Not in the paper. None = off.
+    grad_clip_norm: Optional[float] = None
+    use_amp: bool = True  # mixed precision on GPU (project requirement)
+    output_root: str = "outputs/phase4"
+
+
+@dataclass
 class Phase2Config:
     """Where the aligned 112 x 112 frame cache goes."""
 
@@ -325,6 +377,8 @@ class SignFlowConfig:
     loader: LoaderConfig = field(default_factory=LoaderConfig)
     phase2: Phase2Config = field(default_factory=Phase2Config)
     pose: PoseConfig = field(default_factory=PoseConfig)
+    transformer: TransformerConfig = field(default_factory=TransformerConfig)
+    pose_pretrain: PosePretrainConfig = field(default_factory=PosePretrainConfig)
     seed: int = 42
     # Every run writes to a NEW sub-folder of this directory.
     output_root: str = "outputs/phase1"

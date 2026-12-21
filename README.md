@@ -16,7 +16,7 @@ text-to-speech or app.
 | 1 | Dataset audit, gloss vocabulary, signer recovery, signer-independent splits | implemented, tests pass |
 | 2 | Alignment correction, 112×112 frame cache, frame sampling, augmentation, Dataset / collate | implemented, tests pass; full-dataset cache not yet run |
 | 3 | MediaPipe Holistic landmarks, gap filling, 455-value pose/hand features per frame | implemented, tests pass; full-dataset run not yet done |
-| 4 | Transformer pose pretraining (CTC) | not started |
+| 4 | Transformer pose pretraining (CTC) | code implemented, tests pass; training not yet run |
 | 5 | CNN initialisation | not started |
 | 6 | SignFlow end-to-end training | not started |
 | 7 | Decoding, evaluation, `predict(video)` | not started |
@@ -52,6 +52,13 @@ signflow/pose/extract.py    MediaPipe Holistic (Tasks API) over a video
 signflow/pose/interpolate.py   degree-2 polynomial gap filling (Fig 4)
 signflow/pose/features.py   per-frame feature vector (Sec V.B, Fig 3, Fig 4)
 scripts/phase3_extract_pose.py  landmarks + features for every cached video
+signflow/pose/store.py      pose cache file layout
+signflow/data/pose_dataset.py  pose sequences with the same frame sampling as RGB
+signflow/models/transformer.py 8-layer Transformer encoder + CTC head (Sec V.C, Table 3)
+signflow/eval/metrics.py    WER and detection rate (Sec VI.A)
+signflow/eval/decode.py     greedy CTC decoding
+signflow/train/pose_pretrain.py  Phase 4 training loop (Adam, x0.7 plateau schedule)
+scripts/phase4_pretrain_pose.py  runs Phase 4
 tests/                      unit tests on a tiny synthetic corpus
 ```
 
@@ -113,6 +120,21 @@ Holistic runs on the aligned 720 x 960 frame at 25 fps (about 35 ms per
 frame per CPU core). Raw landmarks are stored with NaN where nothing was
 detected; the features are stored after gap filling. The feature vector
 has 455 values, not the paper's 443: see the report for why.
+
+## Phase 4: pretrain the Transformer on pose
+
+```
+python scripts/phase4_pretrain_pose.py \
+    --manifest .../phase1/audit_xxx/manifest.csv --vocab .../phase1/audit_xxx/vocab.json \
+    --pose-cache .../phase3/pose_xxx --frame-cache .../phase2/cache_xxx \
+    --output-root .../phase4 --device cuda
+```
+
+CTC on the continuous sentences (Sec V.B). Adam 1e-3, batch 4, up to 140
+epochs; dev WER (greedy) after each epoch; learning rate x0.7 after 8
+epochs without improvement; stops below 1e-6. Each run gets a new folder
+with `log.csv`, `summary.json` and a new `checkpoints/best_epochNNN.pt`
+whenever dev WER improves.
 
 ### Decisions still open
 
