@@ -11,3 +11,6 @@ torch>=2.1
 torchvision>=0.16
 mediapipe>=0.10.14
 albumentations>=2.0,<2.1
+# Phase 3: pandas' polynomial interpolation needs scipy
+scipy>=1.10
+matplotlib>=3.7  # only for plots in reports

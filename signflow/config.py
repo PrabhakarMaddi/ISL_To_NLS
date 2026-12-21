@@ -135,19 +135,24 @@ class AlignmentConfig:
     output_size: int = 112  # Sec IV p.4, Sec VI.B.1.a p.8
     # Where the ear midpoint is placed on the 720 x 960 canvas, as a fraction
     # of width / height. x = 0.5 is "the exact center" (Sec IV). The paper
-    # gives no number for y; 0.33 is read off Fig 1 (the ear line sits about
-    # a third of the way down in both the input and the output). OURS.
+    # gives no number for y. Fig 1 (an illustration) puts the ear line about
+    # a third of the way down; Fig 7 (the paper's real training frames) puts
+    # it about a quarter of the way down. We use Fig 7's 0.25: with 0.33 the
+    # canvas cut off the hands of low signing (18 % of hand detections on
+    # our sample videos, found in Phase 3). OURS, from Fig 7.
     target_x_frac: float = 0.5
-    target_y_frac: float = 0.33
+    target_y_frac: float = 0.25
     # "scale value" (Fig 1 caption). The paper does not say what the target
     # is. OURS: scale every video so the ear distance is this fraction of the
-    # canvas height. 0.135 is the median ear distance / frame height we
-    # measured on the 1920 x 1080 ISL-CSLRT videos, so landscape signers keep
-    # roughly their size and the small portrait clips (signers 1-2) are
-    # scaled up to the same body size. Set scale_mode = "height" to only
-    # resize the frame height to 720 instead.
+    # canvas height. 0.12 keeps the whole signing space we measured (hands
+    # from about 1.2 ear-distances above the ears to 6 below, up to about 5
+    # to each side) inside the canvas: 0 % of hand detections cut on the
+    # sample, against 5 % with 0.135 (the signers' natural size in the
+    # 1080p videos). Portrait clips (signers 1-2) are scaled up to the same
+    # body size. Set scale_mode = "height" to only resize the frame height
+    # to 720 instead.
     scale_mode: str = "ear_distance"  # "ear_distance" | "height"
-    target_ear_distance_frac: float = 0.135
+    target_ear_distance_frac: float = 0.12
     # Ear positions are measured on this many evenly spaced frames and the
     # median is used for the whole video, so the camera framing does not
     # jitter frame to frame. The paper does not say per frame or per video.
@@ -256,6 +261,42 @@ class LoaderConfig:
 
 
 @dataclass
+class PoseConfig:
+    """MediaPipe pose and hand features (Sec V.B p.4, Fig 3 p.5, Fig 4 p.6).
+
+    Fig 4: MediaPipe Holistic gives body (x, y, z, visibility) and hand
+    (x, y, z) keypoints; frames where a hand was not detected are filled by
+    polynomial interpolation of degree 2; features are joint coordinates,
+    bone lengths, joint relative positions and joint Euclidean distances for
+    the pose and each hand, 443 in total, then a linear layer to 512.
+    """
+
+    holistic_model_path: str = "models/mediapipe/holistic_landmarker.task"
+    holistic_model_url: str = (
+        "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/"
+        "holistic_landmarker/float16/latest/holistic_landmarker.task"
+    )
+    # Upper-body pose joints. Fig 3 boxes joints 0-22 (23 joints: face,
+    # shoulders, elbows, wrists and the three hand points per side); Fig 4's
+    # text says "22 joint coordinates". We follow the figure. UNCLEAR.
+    pose_joints: tuple = tuple(range(23))
+    # "Left hand to right-hand palm, left hand to right-hand elbow, left palm
+    # to left shoulder, and right palm to right shoulder" (Sec V.B), drawn on
+    # pose joints in Fig 3: wrists 15/16, elbows 13/14, shoulders 11/12.
+    # MediaPipe "left" means the signer's own left.
+    distance_pairs: tuple = ((15, 16), (15, 14), (15, 11), (16, 12))
+    # Missing values: degree-2 polynomial (Fig 4). Fig 4's plots stay at 0
+    # before the first and after the last detection, so only gaps between
+    # two detections are filled and the rest is set to fill_value.
+    interpolation_order: int = 2
+    fill_value: float = 0.0
+    # Holistic runs in VIDEO mode (tracking between frames), like the legacy
+    # Holistic solution's default. Confidence thresholds: MediaPipe defaults.
+    min_pose_detection_confidence: float = 0.5
+    min_hand_landmarks_confidence: float = 0.5
+
+
+@dataclass
 class Phase2Config:
     """Where the aligned 112 x 112 frame cache goes."""
 
@@ -280,6 +321,7 @@ class SignFlowConfig:
     augment: AugmentConfig = field(default_factory=AugmentConfig)
     loader: LoaderConfig = field(default_factory=LoaderConfig)
     phase2: Phase2Config = field(default_factory=Phase2Config)
+    pose: PoseConfig = field(default_factory=PoseConfig)
     seed: int = 42
     # Every run writes to a NEW sub-folder of this directory.
     output_root: str = "outputs/phase1"

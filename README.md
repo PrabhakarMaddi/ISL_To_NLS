@@ -15,7 +15,7 @@ text-to-speech or app.
 | --- | --- | --- |
 | 1 | Dataset audit, gloss vocabulary, signer recovery, signer-independent splits | implemented, tests pass |
 | 2 | Alignment correction, 112×112 frame cache, frame sampling, augmentation, Dataset / collate | implemented, tests pass; full-dataset cache not yet run |
-| 3 | MediaPipe pose and hand features | not started |
+| 3 | MediaPipe Holistic landmarks, gap filling, 455-value pose/hand features per frame | implemented, tests pass; full-dataset run not yet done |
 | 4 | Transformer pose pretraining (CTC) | not started |
 | 5 | CNN initialisation | not started |
 | 6 | SignFlow end-to-end training | not started |
@@ -38,6 +38,11 @@ signflow/preprocess/sampling.py    5-8 fps training / 6 fps inference sampling
 signflow/preprocess/augment.py     training augmentations (Sec VI.B.1.c, Fig 7)
 scripts/phase1_audit.py     runs Phase 1 end to end
 scripts/phase2_cache_frames.py  aligns every usable video and caches 112x112 frames
+signflow/pose/skeleton.py   MediaPipe joint numbering, bones, left/right pairs
+signflow/pose/extract.py    MediaPipe Holistic (Tasks API) over a video
+signflow/pose/interpolate.py   degree-2 polynomial gap filling (Fig 4)
+signflow/pose/features.py   per-frame feature vector (Sec V.B, Fig 3, Fig 4)
+scripts/phase3_extract_pose.py  landmarks + features for every cached video
 tests/                      unit tests on a tiny synthetic corpus
 ```
 
@@ -82,6 +87,23 @@ augmented training frames.
 Training reads the cache through `signflow.data.dataset.SignVideoDataset`
 (new random 5-8 fps sample and augmentations every epoch; fixed 6 fps
 "most similar frame" sample for dev / test) and `Collator`.
+
+## Phase 3: extract pose and hand features
+
+Needs a finished Phase 2 cache, because it reuses the exact alignment of
+every video:
+
+```
+python scripts/phase3_extract_pose.py \
+    --dataset-root /content/drive/MyDrive/ISL_CSLRT_Corpus \
+    --frame-cache /content/drive/MyDrive/signflow/phase2/cache_xxx \
+    --output-root /content/drive/MyDrive/signflow/phase3 --workers 2
+```
+
+Holistic runs on the aligned 720 x 960 frame at 25 fps (about 35 ms per
+frame per CPU core). Raw landmarks are stored with NaN where nothing was
+detected; the features are stored after gap filling. The feature vector
+has 455 values, not the paper's 443: see the report for why.
 
 ### Decisions still open
 
