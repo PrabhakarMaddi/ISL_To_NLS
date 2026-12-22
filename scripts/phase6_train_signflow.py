@@ -6,8 +6,9 @@ New run:
         --frame-cache .../phase2/cache_xxx --pose-checkpoint .../phase4/<run>/checkpoints/best_epochNNN.pt \
         --output-root .../phase6 [--split-csv ...] [--config-json overrides.json] [--device cuda]
 
-Continue a run that was cut off (same folder, same settings):
-    python scripts/phase6_train_signflow.py --resume .../phase6/<run>
+Continue a run that was cut off (same folder, same settings; --frame-cache,
+--manifest, --vocab may point to new locations of the same files):
+    python scripts/phase6_train_signflow.py --resume .../phase6/<run> [--frame-cache ...]
 
 Without --pose-checkpoint the Transformer starts from scratch (the paper's
 "no pretraining" variant, Table 4).
@@ -56,7 +57,12 @@ def main(argv=None) -> int:
         saved = json.loads((run / "inputs.json").read_text())
         cfg = load_config(json.loads((run / "config.json").read_text()))
         inputs = {k: saved[k] for k in ("manifest", "vocab", "frame_cache", "split_csv", "limit_videos")}
-        frame_cache = Path(a.frame_cache or inputs["frame_cache"])  # the cache may have moved (e.g. copied to /content)
+        # The inputs may live elsewhere on the machine that continues the run
+        # (e.g. a run started on Colab and continued on Kaggle).
+        for k in ("manifest", "vocab", "split_csv"):
+            if getattr(a, k):
+                inputs[k] = getattr(a, k)
+        frame_cache = Path(a.frame_cache or inputs["frame_cache"])
         print(f"Resuming {run}  device: {a.device}")
     else:
         for need in ("manifest", "vocab", "frame_cache"):
