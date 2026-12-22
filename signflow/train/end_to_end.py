@@ -133,6 +133,9 @@ def train(cfg: SignFlowConfig, manifest, vocab: Vocabulary, frame_cache: Path, r
         with open(log_path, "w", newline="") as fh:
             csv.writer(fh).writerow(LOG_FIELDS)
 
+    if not cfg.rgb.freeze:
+        log(f"CNN warm-up: frozen for epochs 0-{ec.cnn_frozen_epochs - 1}, fine-tuned from epoch "
+            f"{ec.cnn_frozen_epochs}" if ec.cnn_frozen_epochs else "CNN warm-up: off (fine-tuned from epoch 0)")
     epochs = max_epochs or ec.max_epochs
     stop_reason, t_start = "max_epochs", time.time()
     epoch = start_epoch - 1

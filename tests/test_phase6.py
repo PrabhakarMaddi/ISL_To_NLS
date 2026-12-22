@@ -23,6 +23,7 @@ def _cfg():
     cfg.transformer = TransformerConfig(d_model=32, num_layers=2, num_heads=4, dim_feedforward=64)
     cfg.loader.pad_mode = "longest"
     cfg.augment.enabled = False
+    cfg.end_to_end.cnn_frozen_epochs = 0
     return cfg
 
 

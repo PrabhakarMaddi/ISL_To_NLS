@@ -414,11 +414,11 @@ class EndToEndConfig:
     load_pretrained_head: bool = True
     # Keep the CNN frozen (weights and BatchNorm statistics) for this many
     # epochs, training only the Transformer side, then fine-tune everything.
-    # Not in the paper (0 = paper). OURS: the first Colab run with 0 stayed
+    # Not in the paper (0 = paper). OURS, default 20: the first Colab run with 0 stayed
     # at the all-blank output for 18 epochs: with Adam, LR 1e-4 moves every
     # pretrained CNN weight by up to 1e-4 per step while the new input layer
     # is still random. Frozen Kinetics features did train (Phase 5 probe).
-    cnn_frozen_epochs: int = 0
+    cnn_frozen_epochs: int = 20
     grad_clip_norm: Optional[float] = None  # not in the paper
     use_amp: bool = True  # mixed precision on GPU (project requirement)
     output_root: str = "outputs/phase6"
