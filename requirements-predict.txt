@@ -1,0 +1,7 @@
+# Minimal packages for scripts/predict.py (video -> glosses with the pose model) on a PC.
+# CPU-only torch is enough:  pip install torch --index-url https://download.pytorch.org/whl/cpu
+numpy>=1.24
+opencv-python-headless>=4.8
+pandas>=2.0
+scipy>=1.10
+mediapipe>=0.10.14
