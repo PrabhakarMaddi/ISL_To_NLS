@@ -29,6 +29,7 @@ import numpy as np
 import torch
 
 from ..config import SignFlowConfig, load_config
+from ..eval.beam import beam_decode
 from ..eval.decode import ctc_greedy_decode
 from ..models.transformer import SignTransformer
 from ..pose.extract import HolisticExtractor, ensure_holistic_model
@@ -74,16 +75,31 @@ class PosePredictor:
         self.norm = None if norm is None else [np.asarray(a, dtype=np.float32) for a in norm]
         self.dev_metrics = ck.get("dev", {})
         self.epoch = ck.get("epoch")
+        self.beam_size, self.alpha = None, 0.0
 
-    def decode_features(self, feats: np.ndarray) -> List[str]:
-        """(T x 455) features at the 6 fps frames -> gloss list."""
+    def log_probs(self, feats: np.ndarray) -> np.ndarray:
+        """(T x 455) features at the 6 fps frames -> (T x classes) CTC log-probabilities."""
         if self.norm is not None:
             feats = (feats - self.norm[0]) / self.norm[1]
         x = torch.from_numpy(np.ascontiguousarray(feats, dtype=np.float32)).unsqueeze(0).to(self.device)
         with torch.no_grad():
             logits = self.model(x, torch.zeros(1, x.shape[1], dtype=torch.bool, device=self.device))
-        ids = ctc_greedy_decode(logits.float().log_softmax(-1), torch.tensor([x.shape[1]]))[0]
+        return logits[0].float().log_softmax(-1).cpu().numpy()
+
+    def decode_log_probs(self, lp: np.ndarray) -> List[str]:
+        if self.beam_size is None:
+            ids = ctc_greedy_decode(torch.from_numpy(lp).unsqueeze(0), torch.tensor([lp.shape[0]]))[0]
+        else:
+            ids = beam_decode(lp, self.beam_size, self.alpha)
         return [self.itos[i] for i in ids]
+
+    def decode_features(self, feats: np.ndarray) -> List[str]:
+        """(T x 455) features at the 6 fps frames -> gloss list."""
+        return self.decode_log_probs(self.log_probs(feats))
+
+    def set_decoder(self, beam_size: int | None = None, alpha: float = 0.0) -> None:
+        """None = greedy (as in training); otherwise CTC beam search (Phase 7)."""
+        self.beam_size, self.alpha = beam_size, float(alpha)
 
     def predict_landmarks(self, lm: Landmarks, indices) -> List[str]:
         """Use landmarks already extracted in Phase 3 (fast; no MediaPipe)."""

@@ -18,8 +18,8 @@ text-to-speech or app.
 | 3 | MediaPipe Holistic landmarks, gap filling, 455-value pose/hand features per frame | done; full dataset extracted (685 videos) |
 | 4 | Transformer pose pretraining (CTC) | done; best dev WER 0.69 to 0.80 on the unseen dev signer over 3 seeds (see report) |
 | 5 | CNN initialisation | done: MC3_18 with Kinetics-400 weights only (owner's choice, 22 Dec 2026) |
-| 6 | SignFlow end-to-end training | code, tests and Colab notebook ready; training on the T4 not yet run |
-| 7 | Decoding, evaluation, `predict(video)` | not started |
+| 6 | SignFlow end-to-end training | code, tests, Colab and Kaggle notebooks ready; on CPU with the CNN frozen (28 epochs observed) it still outputs only blanks. Owner's choice (22 Dec 2026): finish with the pose model, retry RGB on a GPU later |
+| 7 | Beam search, test evaluation, `predict(video)` | done for the pose model: beam 2, alpha 0 chosen on dev (WER 0.684); test signer, evaluated once: WER 0.892, detection rate 0.157 |
 
 ## Where the data lives
 
@@ -59,11 +59,15 @@ signflow/models/rgb.py      MC3_18 frame encoder, one 512-value vector per frame
 signflow/models/signflow.py the full model: CNN -> Transformer -> CTC (Fig 6)
 signflow/eval/metrics.py    WER and detection rate (Sec VI.A)
 signflow/eval/decode.py     greedy CTC decoding
+signflow/eval/beam.py       CTC prefix beam search with length penalty (Phase 7)
+signflow/infer/pose_predict.py  video -> gloss list with the pose model
 signflow/train/pose_pretrain.py  Phase 4 training loop (Adam, x0.7 plateau schedule)
 scripts/phase4_pretrain_pose.py  runs Phase 4
 signflow/train/end_to_end.py  Phase 6 training loop (two LRs, resume)
 scripts/phase6_train_signflow.py  runs Phase 6
-notebooks/                  Colab notebooks for Phase 4 and Phase 6
+scripts/phase7_decode_eval.py  Phase 7: tune beam search on dev, evaluate once on test
+scripts/predict.py          video(s) -> gloss list (demo and evaluation)
+notebooks/                  Colab notebooks for Phase 4 and Phase 6, Kaggle notebook for Phase 6
 tests/                      unit tests on a tiny synthetic corpus
 ```
 
@@ -170,6 +174,37 @@ after 8 epochs without dev-loss improvement, stop below 1e-6. Best
 checkpoints (by dev WER) are new files; `state_latest.pt` holds the
 optimiser state for `--resume`. On a CPU one epoch takes about half an
 hour, so use `notebooks/phase6_signflow_colab.ipynb` on a T4.
+
+### What we observed (22 Dec 2026)
+
+* Without a warm-up the CNN features drift away from Kinetics within the
+  first epoch and the model gets stuck at all-blank output. With the CNN
+  frozen for the first 20 epochs (`cnn_frozen_epochs`, OURS) the loss falls
+  from 6.16 to 4.88, but after 20 epochs on CPU the output is still all
+  blanks, with augmentation on and off alike.
+* The paper's MC3_18 was pretrained on isolated sign videos, which we do not
+  have; general Kinetics features seem to carry too little sign information
+  without long CNN fine-tuning on a GPU.
+
+## Phase 7: decoding and test evaluation (pose model)
+
+```
+python scripts/phase7_decode_eval.py tune --checkpoint .../phase4/<run>/checkpoints/best_epochNNN.pt \
+    --manifest .../manifest.csv --pose-cache .../phase3/pose_xxx --eval-indices .../phase2/inference_indices.json
+python scripts/phase7_decode_eval.py test --run outputs/phase7/decode_<time> \
+    --manifest ... --pose-cache ... --eval-indices ...
+```
+
+As in Sec VI.B.2, beam sizes 1 to 10 and length penalty alpha 0 to 2 are
+tried on the dev signer only; then the test signer is evaluated once (the
+script refuses a second run). Observed: dev WER 0.687 greedy, 0.684 with
+beam 2, alpha 0 (no alpha above 0 helped). Test signer 2, 96 videos: WER
+0.895 greedy, 0.892 beam (substitutions 0.48, deletions 0.37, insertions
+0.04), detection rate 0.157, no sentence fully right. The model learns the
+training signers (train WER 0.21) but does not yet generalise to new
+signers.
+
+To predict a video: `python scripts/predict.py --video <file> --beam 2`.
 
 ### Decisions still open
 

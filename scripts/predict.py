@@ -15,6 +15,7 @@ Fast mode: reuse the Phase 3 landmarks instead of running MediaPipe again
         --pose-cache outputs/phase3/pose_20261221_104358 --eval-indices outputs/phase2/inference_indices.json
 
 The checkpoint defaults to the best epoch of the newest outputs/phase4 run.
+Add --beam 2 for the CTC beam search chosen in Phase 7 (default greedy).
 Results are also written to a NEW csv under outputs/predictions/.
 """
 
@@ -55,10 +56,15 @@ def main(argv=None) -> int:
     p.add_argument("--pose-cache", default=None, help="Fast mode: Phase 3 folder")
     p.add_argument("--eval-indices", default=None, help="Fast mode: Phase 2 inference_indices.json")
     p.add_argument("--device", default="cpu")
+    p.add_argument("--beam", type=int, default=None,
+                   help="CTC beam size (Phase 7 chose 2 on the dev signer); default greedy")
+    p.add_argument("--alpha", type=float, default=0.0, help="Length penalty for --beam (Phase 7 chose 0)")
     a = p.parse_args(argv)
 
     ckpt = Path(a.checkpoint) if a.checkpoint else default_checkpoint()
     pred = PosePredictor(ckpt, a.device)
+    pred.set_decoder(a.beam, a.alpha)
+    print(f"Decoder: {'greedy' if a.beam is None else f'beam {a.beam}, alpha {a.alpha}'}")
     print(f"Model: {ckpt} (epoch {pred.epoch}, dev WER {pred.dev_metrics.get('wer', float('nan')):.3f})\n")
 
     rows = []
