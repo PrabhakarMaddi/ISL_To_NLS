@@ -17,7 +17,7 @@ text-to-speech or app.
 | 2 | Alignment correction, 112×112 frame cache, frame sampling, augmentation, Dataset / collate | done; full dataset cached (685 videos) |
 | 3 | MediaPipe Holistic landmarks, gap filling, 455-value pose/hand features per frame | done; full dataset extracted (685 videos) |
 | 4 | Transformer pose pretraining (CTC) | done; best dev WER 0.69 to 0.80 on the unseen dev signer over 3 seeds (see report) |
-| 5 | CNN initialisation | done: MC3_18 with Kinetics-400 weights (owner's choice pending on the isolated-sign option) |
+| 5 | CNN initialisation | done: MC3_18 with Kinetics-400 weights only (owner's choice, 22 Dec 2026) |
 | 6 | SignFlow end-to-end training | code, tests and Colab notebook ready; training on the T4 not yet run |
 | 7 | Decoding, evaluation, `predict(video)` | not started |
 
